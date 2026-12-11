@@ -15,10 +15,18 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - uses: android-actions/setup-android@v3
-
-      - name: Install SDK pieces
-        run: sdkmanager --install "platforms;android-34" "build-tools;34.0.0"
+      # بننزّل build-tools والـplatform على طول من dl.google.com
+      # (من غير sdkmanager — الباكدج القديمة زي "tools" بقت مش موجودة)
+      - name: Install Android SDK bits
+        run: |
+          set -e
+          SDK="$RUNNER_TEMP/android-sdk"
+          mkdir -p "$SDK"
+          curl -sSL -o "$RUNNER_TEMP/bt.zip" https://dl.google.com/android/repository/build-tools_r36_linux.zip
+          curl -sSL -o "$RUNNER_TEMP/pf.zip" https://dl.google.com/android/repository/platform-36_r02.zip
+          unzip -q "$RUNNER_TEMP/bt.zip" -d "$SDK"
+          unzip -q "$RUNNER_TEMP/pf.zip" -d "$SDK"
+          echo "ANDROID_SDK=$SDK" >> "$GITHUB_ENV"
 
       # التوقيع اختياري: لو الـSecrets موجودة بيطلع APK موقّع، غير كده بيطلع unsigned.
       - name: Build APK

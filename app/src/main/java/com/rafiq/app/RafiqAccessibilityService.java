@@ -88,6 +88,16 @@ public class RafiqAccessibilityService extends AccessibilityService {
         return s;
     }
 
+    private long snapshotAt = 0;
+
+    /** قراءة الشاشة مع كاش قصير (250 مللي) — بيمنع قراءة الشجرة مرتين ورا بعض. */
+    public String describeScreenCached() {
+        if (!snapshot.isEmpty() && System.currentTimeMillis() - snapshotAt < 250) {
+            return "الشاشة الحالية: " + lastPackage + " (من الكاش)";
+        }
+        return describeScreen();
+    }
+
     /** يقرا الشاشة الحالية ويرجع نص منظم بأرقام العناصر. */
     public String describeScreen() {
         AccessibilityNodeInfo root = getRootInActiveWindow();
@@ -98,6 +108,7 @@ public class RafiqAccessibilityService extends AccessibilityService {
         sb.append("الشاشة الحالية: ").append(pkg).append("\n");
         sb.append("العناصر (رقم | نوع | نص):\n");
         collect(root, 0, sb, 0);
+        snapshotAt = System.currentTimeMillis();
         if (snapshot.isEmpty()) sb.append("(مفيش عناصر مقروءة على الشاشة)\n");
         sb.append("\nللعرض الكامل: استخدم أرقام العناصر في أداة click.");
         return sb.toString();
@@ -306,6 +317,48 @@ public class RafiqAccessibilityService extends AccessibilityService {
     }
 
     /** يدوس "إدخال" أو زرار البحث/الإرسال بعد الكتابة. */
+    /** رقم خانة الكتابة (اللي عليها المؤشر أو أول خانة قابلة للكتابة). */
+    public int findEditableIndex() {
+        for (NodeRef r : snapshot) {
+            if (r.editable) return r.index;
+        }
+        return -1;
+    }
+
+    /** نص خانة الكتابة اللي عليها المؤشر. */
+    public String focusedEditableText() {
+        try {
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root == null) return "";
+            AccessibilityNodeInfo f = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+            if (f == null || !f.isEditable()) return "";
+            CharSequence t = f.getText();
+            return t == null ? "" : t.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** رقم زرار الإرسال على الشاشة (بالوصف أو الـid أو النص) — أو -1. */
+    public int findSendButtonIndex() {
+        for (NodeRef r : snapshot) {
+            if (!r.clickable) continue;
+            if (Tools.looksLikeSendButton(r.text, r.desc, r.viewId)) return r.index;
+        }
+        return -1;
+    }
+
+    /** النص ظاهر في الشات (عنصر مش قابل للكتابة)؟ */
+    public boolean textInChat(String text) {
+        String q = norm(text);
+        if (q.length() < 2) return false;
+        for (NodeRef r : snapshot) {
+            if (r.editable) continue;
+            if (norm(r.text).contains(q)) return true;
+        }
+        return false;
+    }
+
     public String submit() {
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return "مفيش شاشة نشطة.";
@@ -394,6 +447,13 @@ public class RafiqAccessibilityService extends AccessibilityService {
             if (r != null) return r;
         }
         return null;
+    }
+
+    public boolean tapIndex(int index) {
+        if (index < 0 || index >= snapshot.size()) return false;
+        NodeRef r = snapshot.get(index);
+        if (r == null || r.bounds == null) return false;
+        return tap(r.bounds.centerX(), r.bounds.centerY());
     }
 
     public boolean tap(int x, int y) {

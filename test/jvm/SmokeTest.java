@@ -184,6 +184,71 @@ public class SmokeTest {
         check(com.rafiq.app.Agent.looksFailure("خطأ في click: NPE"), "الخطأ بيتصنف فشل");
         check(com.rafiq.app.Agent.looksFailure("مش لاقي \"كذا\" بعد 3 محاولات"), "فشل البحث بيتصنف فشل");
 
+        // ---------- اختيار زرار الإرسال والتحقق من الإرسال (منطق نقي)
+        check(com.rafiq.app.Tools.looksLikeSendButton("", "Send", "com.whatsapp:id/send"),
+                "زرار إرسال بالوصف الإنجليزي");
+        check(com.rafiq.app.Tools.looksLikeSendButton("إرسال", "", ""), "زرار إرسال بالعربي");
+        check(com.rafiq.app.Tools.looksLikeSendButton("", "", "com.x.telegram:id/ic_send"),
+                "زرار إرسال من الـid");
+        check(!com.rafiq.app.Tools.looksLikeSendButton("رجوع", "Back", "com.x:id/back"),
+                "زرار الرجوع مش إرسال");
+        check(!com.rafiq.app.Tools.looksLikeSendButton("", "", "com.x:id/sendLater"),
+                "sendLater مش إرسال (مش بنضغط عشوائي)");
+        check(com.rafiq.app.Tools.verifiedSend("", true, "سلام يا محمد"), "خانة فضيت + النص ظاهر = إرسال متأكد");
+        check(!com.rafiq.app.Tools.verifiedSend("سلام يا محمد", false, "سلام يا محمد"),
+                "النص لسه في الخانة = مش إرسال");
+        check(!com.rafiq.app.Tools.verifiedSend("", false, "سلام يا محمد"),
+                "مفيش النص في الشات = مش إرسال");
+        check(!com.rafiq.app.Tools.verifiedSend("", true, "  "), "نص فاضي = مش إرسال");
+
+        // ---------- streaming: تنفيذ الأداة أول ما تكتمل أثناء الستريم
+        server.createContext("/sse/v1/chat/completions", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange ex) throws IOException {
+                readAll(ex.getRequestBody());
+                String sse = "data: {\"choices\":[{\"delta\":{\"content\":\"بح\"}}]}\n\n"
+                        + "data: {\"choices\":[{\"delta\":{\"content\":\"ث عنك\"}}]}\n\n"
+                        + "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_s1\","
+                        + "\"function\":{\"name\":\"read_screen\",\"arguments\":\"{\\\"a\\\"\"}}]}}]}\n\n"
+                        + "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,"
+                        + "\"function\":{\"arguments\":\":1}\"}}]}}]}\n\n"
+                        + "data: [DONE]\n\n";
+                byte[] b = sse.getBytes("UTF-8");
+                ex.getResponseHeaders().add("Content-Type", "text/event-stream");
+                ex.sendResponseHeaders(200, b.length);
+                ex.getResponseBody().write(b);
+                ex.close();
+            }
+        });
+        final String[] sinkGot = new String[2];
+        final int[] sinkCount = {0};
+        String sseBase = "http://127.0.0.1:" + server.getAddress().getPort() + "/sse/v1";
+        com.rafiq.app.OpenAiClient.Reply sr = com.rafiq.app.OpenAiClient.chatStream(
+                sseBase, "good-key", "test-model", msgs, tools, 0, new com.rafiq.app.OpenAiClient.ToolSink() {
+                    @Override
+                    public void onToolCall(String id, String name, String argsJson) {
+                        sinkCount[0]++;
+                        sinkGot[0] = id + "|" + name + "|" + argsJson;
+                    }
+                });
+        check(sinkCount[0] == 1, "الستريم نفذ الأداة مرة واحدة بالظبط (" + sinkCount[0] + ")");
+        check("call_s1|read_screen|{\"a\":1}".equals(sinkGot[0]), "الـtool_call اتجمع صح: " + sinkGot[0]);
+        check("بحث عنك".equals(sr.content), "النص المتقطع اتجمع: " + sr.content);
+        check(sr.toolCalls != null && sr.toolCalls.length() == 1, "الرد النهائي فيه tool_call واحد");
+        check(sr.firedIds.size() == 1, "اتسجل إن الأداة اتنفذت بدري (مش هتتنفذ تاني)");
+
+        // نفس الطلب على سيرفر مش بيدعم الستريم → يرجع للرد الكامل
+        final int[] fallbackSink = {0};
+        com.rafiq.app.OpenAiClient.Reply fr = com.rafiq.app.OpenAiClient.chatStream(
+                base, "good-key", "test-model", msgs, tools, 0, new com.rafiq.app.OpenAiClient.ToolSink() {
+                    @Override
+                    public void onToolCall(String id, String name, String argsJson) {
+                        fallbackSink[0]++;
+                    }
+                });
+        check(fallbackSink[0] == 1, "لو مفيش ستريم: الأداة اتنفذت من الرد الكامل");
+        check(fr.toolCalls != null && fr.toolCalls.length() == 1, "الرد الكامل رجع tool_call");
+
         server.stop(0);
         System.out.println(fails == 0 ? "== ALL PASS" : ("== FAILS: " + fails));
         if (fails > 0) System.exit(1);

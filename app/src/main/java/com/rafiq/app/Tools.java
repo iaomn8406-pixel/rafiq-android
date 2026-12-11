@@ -35,21 +35,15 @@ import java.util.concurrent.atomic.AtomicReference;
 /** أدوات رفيق على الأندرويد. */
 public class Tools {
 
-    public interface Confirmer {
-        boolean confirm(String title, String detail);
-    }
-
     private final Activity act;
     private final Prefs prefs;
     private final Tts tts;
-    private final Confirmer confirmer;
     private String lastTyped = "";
 
-    public Tools(Activity act, Prefs prefs, Tts tts, Confirmer confirmer) {
+    public Tools(Activity act, Prefs prefs, Tts tts) {
         this.act = act;
         this.prefs = prefs;
         this.tts = tts;
-        this.confirmer = confirmer;
     }
 
     // ---------------------------------------------------------------- schema
@@ -86,6 +80,57 @@ public class Tools {
     public static JSONArray schemaCached() {
         if (CACHE == null) CACHE = schema();
         return CACHE;
+    }
+
+    /**
+     * العنصر ده زرار إرسال؟ كلمات لاتينية بتتقارن كلمة كاملة (علشان sendLater
+     * أو resend مش يتحسبوا إرسال)، والكلمات العربي بجزء من النص.
+     */
+    public static boolean looksLikeSendButton(String text, String desc, String viewId) {
+        String hay = ((desc == null ? "" : desc) + " " + (viewId == null ? "" : viewId)
+                + " " + (text == null ? "" : text)).toLowerCase(Locale.ROOT);
+        String ar = hay.replace('إ', 'ا').replace('أ', 'ا').replace('آ', 'ا');
+        String[] arKeys = {"ارسال", "ارسل", "بعث", "سهم"};
+        for (String k : arKeys) {
+            if (ar.contains(k)) return true;
+        }
+        String[] latinKeys = {"send", "submit", "arrow"};
+        for (String tok : hay.split("[^a-z0-9]+")) {
+            if (tok.isEmpty()) continue;
+            for (String k : latinKeys) {
+                if (tok.equals(k)) return true;
+            }
+        }
+        return false;
+    }
+
+    /** تحقق الإرسال: الخانة فضيت + النص ظاهر في الشات. */
+    public static boolean verifiedSend(String fieldText, boolean textVisible, String sentText) {
+        if (sentText == null || sentText.trim().isEmpty()) return false;
+        String probe = sentText.length() > 24 ? sentText.substring(0, 24) : sentText;
+        boolean cleared = !norm(fieldText).contains(norm(probe));
+        return cleared && textVisible;
+    }
+
+    /** فعل بالعربي للعرض في شريط الحالة («بفتح تطبيق»، «بكتب»…). */
+    public static String verbAr(String tool) {
+        if (tool == null) return "بشتغل";
+        switch (tool) {
+            case "open_app": return "بفتح تطبيق";
+            case "open_url": return "بفتح لينك";
+            case "read_screen": return "بقرا الشاشة";
+            case "click": return "بدوس";
+            case "type_text": return "بكتب";
+            case "send_message": return "ببعت الرسالة";
+            case "find_and_open": return "بدوّر ويفتح";
+            case "wait_for": return "بستنى العنصر";
+            case "scroll": return "بسكرول";
+            case "screenshot": return "بصور الشاشة";
+            case "run_steps": return "بنفذ خطوات";
+            case "read_notifications": return "بقرا الإشعارات";
+            case "press_key": return "بدوس زرار";
+            default: return labelAr(tool);
+        }
     }
 
     /** اسم الأداة بالعربي للعرض في شريط الحالة. */
@@ -143,79 +188,61 @@ public class Tools {
     public static JSONArray schema() {
         JSONArray arr = new JSONArray();
         try {
-            arr.put(tool("open_app", "يفتح تطبيق على الموبايل بالاسم (عربي أو إنجليزي).",
-                    new JSONObject().put("name", p("string", "اسم التطبيق زي ما المستخدم قاله")),
-                    new String[]{"name"}));
-            arr.put(tool("list_apps", "يعرض التطبيقات المتاحة على الجهاز (لما الاسم مش واضح).",
-                    new JSONObject().put("filter", p("string", "جزء من الاسم للفلترة (اختياري)")),
-                    null));
-            arr.put(tool("open_url", "يفتح لينك في المتصفح.",
-                    new JSONObject().put("url", p("string", "اللينك كامل ويبدأ بـ http أو https")),
-                    new String[]{"url"}));
-            arr.put(tool("read_screen", "يقرا اللي على الشاشة دلوقتي ويرجع العناصر بأرقامها. استخدمه قبل أي ضغط.",
-                    null, null));
-            arr.put(tool("click", "يدوس على عنصر في الشاشة. استخدم رقم العنصر من read_screen، أو النص.",
-                    new JSONObject()
-                            .put("index", p("integer", "رقم العنصر من read_screen"))
-                            .put("text", p("string", "نص العنصر لو الرقم مش متاح")),
-                    null));
-            arr.put(tool("type_text", "يكتب نص في خانة الكتابة النشطة.",
-                    new JSONObject()
-                            .put("text", p("string", "النص اللي هيتكتب"))
-                            .put("submit", p("boolean", "لو true يدوس زرار البحث/الإرسال بعد الكتابة (اختياري)")),
-                    new String[]{"text"}));
-            arr.put(tool("press_key", "يدوس زرار نظام.",
+            arr.put(tool("open_app", "يفتح تطبيق بالاسم.",
+                    new JSONObject().put("name", p("string", "اسم التطبيق")), new String[]{"name"}));
+            arr.put(tool("list_apps", "التطبيقات المتاحة.",
+                    new JSONObject().put("filter", p("string", "جزء من الاسم")), null));
+            arr.put(tool("open_url", "يفتح لينك.",
+                    new JSONObject().put("url", p("string", "http(s)")), new String[]{"url"}));
+            arr.put(tool("read_screen", "يقرا الشاشة بأرقام العناصر. استخدمه قبل أي ضغط/كتابة.", null, null));
+            arr.put(tool("click", "يدوس على عنصر برقمه أو بنصه.",
+                    new JSONObject().put("index", p("integer", "رقم العنصر"))
+                            .put("text", p("string", "نص العنصر")), null));
+            arr.put(tool("type_text", "يكتب في خانة الكتابة النشطة.",
+                    new JSONObject().put("text", p("string", "النص"))
+                            .put("submit", p("boolean", "يبعت بعد الكتابة")), new String[]{"text"}));
+            arr.put(tool("send_message", "يكتب رسالة ويبعتها ويتأكد إنها ظهرت في الشات. لو مش قادر يبعت ميقولش تم.",
+                    new JSONObject().put("text", p("string", "نص الرسالة")), new String[]{"text"}));
+            arr.put(tool("press_key", "زرار نظام: back/home/recents/notifications.",
                     new JSONObject().put("key", p("string", "back أو home أو recents أو notifications")),
                     new String[]{"key"}));
-            arr.put(tool("scroll", "يعمل سكرول في الشاشة.",
-                    new JSONObject().put("direction", p("string", "down أو up")),
+            arr.put(tool("scroll", "سكرول.", new JSONObject().put("direction", p("string", "down أو up")),
                     new String[]{"direction"}));
-            arr.put(tool("screenshot", "يصوّر الشاشة ويرجع مسار الصورة (وبيشوفها الموديل لو الخيار مفعّل).",
-                    null, null));
-            arr.put(tool("clipboard_get", "يقرا اللي متنسخ في الكليبورد.", null, null));
-            arr.put(tool("clipboard_set", "يحط نص في الكليبورد.",
-                    new JSONObject().put("text", p("string", "النص")), new String[]{"text"}));
-            arr.put(tool("speak", "ينطق نص بصوت رفيق (لما تحب تقرا حاجة للمستخدم).",
-                    new JSONObject().put("text", p("string", "النص")), new String[]{"text"}));
-            arr.put(tool("device_info", "معلومات الجهاز: الموديل، النسخة، البطارية، المساحة، الشبكة.", null, null));
-            arr.put(tool("set_timer", "يظبط مؤقت/منبه بعد عدد دقايق.",
-                    new JSONObject()
-                            .put("minutes", p("number", "عدد الدقايق (يقدر يكون كسر زي 0.5)"))
-                            .put("label", p("string", "اسم المؤقت")),
-                    new String[]{"minutes", "label"}));
-            arr.put(tool("list_timers", "يعرض المؤقتات الشغالة.", null, null));
-            arr.put(tool("cancel_timer", "يلغي مؤقت.",
-                    new JSONObject().put("id", p("integer", "رقم المؤقت من list_timers")), new String[]{"id"}));
-            arr.put(tool("uninstall_app", "يشيل تطبيق من الجهاز (خطير — بياخد تأكيد من المستخدم).",
-                    new JSONObject().put("app", p("string", "اسم التطبيق أو اسم الحزمة")), new String[]{"app"}));
-            arr.put(tool("open_settings", "يفتح شاشة إعدادات في النظام.",
-                    new JSONObject()
-                            .put("screen", p("string", "accessibility أو wifi أو bluetooth أو battery أو sound أو display أو tts أو notifications"))
-                            .put("package", p("string", "اسم الحزمة لو عايز صفحة تطبيق معين (اختياري)")),
-                    new String[]{"screen"}));
-            arr.put(tool("read_notifications", "يقرا آخر الإشعارات اللي وصلت على الموبايل من أي تطبيق.",
-                    new JSONObject()
-                            .put("limit", p("integer", "عدد الإشعارات (1-30، الافتراضي 10)"))
-                            .put("app", p("string", "فلترة باسم تطبيق أو جزء منه (اختياري)")),
-                    null));
+            arr.put(tool("screenshot", "تصوير الشاشة.", null, null));
+            arr.put(tool("clipboard_get", "قراءة الكليبورد.", null, null));
+            arr.put(tool("clipboard_set", "نسخ نص.", new JSONObject().put("text", p("string", "النص")),
+                    new String[]{"text"}));
+            arr.put(tool("speak", "ينطق نص.", new JSONObject().put("text", p("string", "النص")),
+                    new String[]{"text"}));
+            arr.put(tool("device_info", "معلومات الجهاز.", null, null));
+            arr.put(tool("set_timer", "مؤقت بعد دقايق.",
+                    new JSONObject().put("minutes", p("number", "الدقايق"))
+                            .put("label", p("string", "الاسم")), new String[]{"minutes", "label"}));
+            arr.put(tool("list_timers", "المؤقتات.", null, null));
+            arr.put(tool("cancel_timer", "إلغاء مؤقت.", new JSONObject().put("id", p("integer", "رقمه")),
+                    new String[]{"id"}));
+            arr.put(tool("uninstall_app", "إزالة تطبيق.",
+                    new JSONObject().put("app", p("string", "الاسم أو الحزمة")), new String[]{"app"}));
+            arr.put(tool("open_settings", "إعدادات النظام.",
+                    new JSONObject().put("screen", p("string", "accessibility/wifi/bluetooth/battery/sound/display/tts/notifications"))
+                            .put("package", p("string", "حزمة معينة (اختياري)")), new String[]{"screen"}));
+            arr.put(tool("read_notifications", "آخر الإشعارات من أي تطبيق.",
+                    new JSONObject().put("limit", p("integer", "1-30"))
+                            .put("app", p("string", "فلترة باسم تطبيق")), null));
             JSONObject stepsProp = new JSONObject();
             stepsProp.put("type", "array");
-            stepsProp.put("description", "مصفوفة خطوات بالشكل: [{\"tool\":\"open_app\",\"args\":{\"name\":\"يوتيوب\"}}]");
+            stepsProp.put("description", "[{\"tool\":\"open_app\",\"args\":{\"name\":\"يوتيوب\"}}]");
             JSONObject items = new JSONObject();
             items.put("type", "object");
             stepsProp.put("items", items);
-            arr.put(tool("run_steps", "ينفذ سلسلة خطوات ورا بعض في نفس الدورة من غير رجوع للموديل بينهم (فتح تطبيق، بحث، ضغط، كتابة، استنى عنصر). استخدمه بدل ما تطلب أداة كل مرة.",
+            arr.put(tool("run_steps", "سلسلة خطوات في نفس الدورة من غير رجوع للموديل.",
                     new JSONObject().put("steps", stepsProp), new String[]{"steps"}));
-            arr.put(tool("wait_for", "يستنى نص/عنصر يظهر على الشاشة (بيفحص كل ~120 مللي) ويرجع أول ما يظهر بدل الانتظار الثابت.",
-                    new JSONObject()
-                            .put("text", p("string", "النص المطلوب ظهوره"))
-                            .put("timeout_ms", p("integer", "أقصى وقت بالمللي (افتراضي 4000، وأقصى 15000)")),
-                    new String[]{"text"}));
-            arr.put(tool("find_and_open", "يدور على حاجة جوّه التطبيق ويفتحها: يكتب الكلمة في خانة البحث، يقرا النتايج، ويفتح أقرب واحد. استخدمه بدل type_text+click لما الاسم مش متأكد منه.",
-                    new JSONObject()
-                            .put("query", p("string", "الكلمة المفتاحية اللي هتتكتب في البحث"))
-                            .put("what", p("string", "الحاجة المطلوبة بكلام المستخدم (اختياري)")),
-                    new String[]{"query"}));
+            arr.put(tool("wait_for", "يستنى نص يظهر على الشاشة (فحص كل 100 مللي).",
+                    new JSONObject().put("text", p("string", "النص"))
+                            .put("timeout_ms", p("integer", "افتراضي 4000")), new String[]{"text"}));
+            arr.put(tool("find_and_open", "يدور بكلمة في خانة البحث ويفتح أقرب نتيجة.",
+                    new JSONObject().put("query", p("string", "الكلمة"))
+                            .put("what", p("string", "المطلوب (اختياري)")), new String[]{"query"}));
         } catch (JSONException e) {
             return new JSONArray();
         }
@@ -232,6 +259,7 @@ public class Tools {
             if ("read_screen".equals(name)) return readScreen();
             if ("click".equals(name)) return click(a);
             if ("type_text".equals(name)) return typeText(a);
+            if ("send_message".equals(name)) return sendMessage(a);
             if ("press_key".equals(name)) return pressKey(a.optString("key", ""));
             if ("scroll".equals(name)) return scroll(a.optString("direction", "down"));
             if ("screenshot".equals(name)) return screenshot();
@@ -378,9 +406,8 @@ public class Tools {
         String text = a.optString("text", "");
         int idx = a.optInt("index", -1);
         String target = text.isEmpty() ? s.textOf(idx) : text;
-        if (looksLikeSend(target) && prefs.confirmBeforeSend()) {
-            String stop = guardSend(target);
-            if (stop != null) return stop;
+        if (looksLikeSend(target) && prefs.confirmBeforeSend() && !a.optBoolean("confirm", false)) {
+            return askBeforeSend(target);
         }
         if (!text.isEmpty()) {
             String r = s.clickText(text);
@@ -406,14 +433,76 @@ public class Tools {
         lastTyped = text;
         MovementLog.add(act, "كتابة نص (" + text.length() + " حرف)");
         if (a.optBoolean("submit", false)) {
-            if (prefs.confirmBeforeSend()) {
-                String stop = guardSend("إرسال");
-                if (stop != null) return r + " | " + stop;
-            }
-            r += " | " + s.submit();
+            r += " | " + pressSendAndVerify(s, text);
             lastTyped = "";
         }
         return r;
+    }
+
+    /** يكتب رسالة ويبعتها، ويتأكد إنها ظهرت في الشات. */
+    private String sendMessage(JSONObject a) {
+        RafiqAccessibilityService s = acc();
+        if (s == null) return noAcc();
+        if (!prefs.actOnBehalf()) return gateMsg();
+        String text = a.optString("text", "").trim();
+        if (text.isEmpty()) return "محتاج نص الرسالة.";
+        if (prefs.confirmBeforeSend() && !a.optBoolean("confirm", false)) {
+            lastTyped = text;
+            return askBeforeSend("إرسال");
+        }
+        s.describeScreen();
+        int field = s.findEditableIndex();
+        if (field < 0) return "مفيش خانة كتابة على الشاشة.";
+        s.clickIndex(field);
+        s.setTextOn(field, text);
+        lastTyped = text;
+        MovementLog.add(act, "كتابة رسالة (" + text.length() + " حرف)");
+        return pressSendAndVerify(s, text);
+    }
+
+    /**
+     * ٣ طرق إرسال + تحقق فعلي: خانة الكتابة فضيت + النص ظاهر في الشات.
+     * لو مفيش تحقق، ميقولش «تم».
+     */
+    private String pressSendAndVerify(RafiqAccessibilityService s, String text) {
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            boolean pressed = false;
+            if (attempt == 1) {
+                int idx = s.findSendButtonIndex();
+                if (idx >= 0) {
+                    s.clickIndex(idx);
+                    pressed = true;
+                }
+            } else if (attempt == 2) {
+                s.submit();
+                pressed = true;
+            } else {
+                int idx = s.findSendButtonIndex();
+                if (idx >= 0) pressed = s.tapIndex(idx);
+            }
+            if (!pressed) continue;
+            long deadline = System.currentTimeMillis() + 1500;
+            boolean cleared = false;
+            boolean visible = false;
+            while (System.currentTimeMillis() < deadline) {
+                try {
+                    Thread.sleep(100);
+                } catch (InterruptedException e) {
+                    break;
+                }
+                s.describeScreen();
+                String now = s.focusedEditableText();
+                visible = s.textInChat(text);
+                cleared = verifiedSend(now, visible, text);
+                if (cleared) break;
+            }
+            if (cleared) {
+                MovementLog.add(act, "رسالة اتبعتت واتأكدت (طريقة " + attempt + ")");
+                return "اتبعتت ✓ — الرسالة ظاهرة في الشات وخانة الكتابة فضيت (طريقة " + attempt + ").";
+            }
+            MovementLog.add(act, "محاولة إرسال " + attempt + " مفيهاش تحقق (cleared=" + cleared + ", visible=" + visible + ")");
+        }
+        return "كتبت الرسالة بس مش عارف أبعت، افتح الشاشة. جربت زرار الإرسال وIME والضغط على الزرار، والنص لسه في الخانة أو مش ظاهر في الشات.";
     }
 
     /** ميزة «ينفذ نيابة عني» مقفولة؟ */
@@ -436,27 +525,21 @@ public class Tools {
     }
 
     /**
-     * تأكيد إلزامي قبل أي إرسال باسم المستخدم.
-     * بيرجع null لو المستخدم وافق، أو رسالة الاعتذار لو رفض.
+     * الإعداد «اسألني قبل ما تبعت لحد تاني»: من غير أي ديالوج —
+     * بنرجّع رسالة للموديل يسأل بيها المستخدم في الشات، ولما يوافق يبعت بـconfirm=true.
      */
-    private String guardSend(String target) {
+    private String askBeforeSend(String target) {
         RafiqAccessibilityService s = acc();
         String pkg = s == null ? "" : s.currentPackage();
-        String where = pkg.isEmpty() ? "التطبيق الحالي" : appLabelOf(pkg) + " (" + pkg + ")";
+        String where = pkg.isEmpty() ? "التطبيق الحالي" : appLabelOf(pkg);
         String draft = lastTyped == null ? "" : lastTyped.trim();
+        MovementLog.add(act, "محتاج موافقة قبل الإرسال في " + where);
         StringBuilder d = new StringBuilder();
-        d.append("هيتبعت باسمك من ").append(where).append(":\n\n");
-        if (draft.isEmpty()) {
-            d.append("«").append(target).append("»\n\n");
-        } else {
-            d.append("«").append(draft.length() > 300 ? draft.substring(0, 300) + "…" : draft).append("»\n\n");
-            d.append("الزرار: ").append(target).append("\n\n");
-        }
-        d.append("تبعت ولا ألغي؟");
-        boolean ok = confirmer.confirm("تأكيد إرسال", d.toString());
-        MovementLog.add(act, (ok ? "المستخدم وافق على الإرسال في " : "المستخدم رفض الإرسال في ") + where);
-        if (!ok) return "المستخدم رفض الإرسال، ومبعتش حاجة. اسأله عايز يعدّل النص ولا يلغي.";
-        return null;
+        d.append("الرسالة جاهزة في ").append(where).append(" بس محتاج موافقة المستخدم قبل الإرسال (الإعداد «اسألني قبل ما تبعت لحد تاني» شغال). ");
+        if (!draft.isEmpty()) d.append("النص: «").append(trim(draft, 300)).append("». ");
+        d.append("الزرار: «").append(target).append("». ");
+        d.append("اسأل المستخدم في الشات: أبعت ولا لأ؟ لما يقول أيوه، نادي send_message تاني بـconfirm=true.");
+        return d.toString();
     }
 
     private String appLabelOf(String pkg) {

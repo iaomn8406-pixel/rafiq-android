@@ -2,7 +2,6 @@ package com.rafiq.app;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -27,7 +26,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
-public class MainActivity extends Activity implements Tools.Confirmer {
+public class MainActivity extends Activity {
 
     public static final String EXTRA_AUTO_LISTEN = "com.rafiq.app.AUTO_LISTEN";
 
@@ -90,8 +89,12 @@ public class MainActivity extends Activity implements Tools.Confirmer {
         });
         tts.applySettings(prefs.voice(), prefs.speed(), prefs.muted());
 
-        tools = new Tools(this, prefs, tts, this);
+        tools = new Tools(this, prefs, tts);
         agent = new Agent();
+        // تسخين الاتصال بالسيرفر من أول ما التطبيق يفتح (DNS + TLS)
+        if (prefs.apiKey() != null && !prefs.apiKey().trim().isEmpty()) {
+            OpenAiClient.preconnect(prefs.baseUrl(), prefs.apiKey());
+        }
 
         btnSend.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -457,44 +460,4 @@ public class MainActivity extends Activity implements Tools.Confirmer {
         });
     }
 
-    /** تأكيد الحركات الخطيرة: بيوقف الوكيل لحد ما المستخدم يرد. */
-    @Override
-    public boolean confirm(final String title, final String detail) {
-        if (Looper.myLooper() == Looper.getMainLooper()) return false;
-        final CountDownLatch latch = new CountDownLatch(1);
-        final boolean[] answer = {false};
-        ui.post(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    new AlertDialog.Builder(MainActivity.this)
-                            .setTitle(title)
-                            .setMessage(detail)
-                            .setCancelable(false)
-                            .setPositiveButton("نفّذ", new DialogInterface.OnClickListener() {
-                                @Override
-                                public void onClick(DialogInterface d, int w) {
-                                    answer[0] = true;
-                                    latch.countDown();
-                                }
-                            })
-                            .setNegativeButton("إلغاء", new DialogInterface.OnClickListener() {
-                                @Override
-                                public void onClick(DialogInterface d, int w) {
-                                    answer[0] = false;
-                                    latch.countDown();
-                                }
-                            })
-                            .show();
-                } catch (Exception e) {
-                    latch.countDown();
-                }
-            }
-        });
-        try {
-            latch.await(120, TimeUnit.SECONDS);
-        } catch (InterruptedException ignored) {
-        }
-        return answer[0];
-    }
 }

@@ -555,6 +555,7 @@ public class SettingsActivity extends Activity {
         prefs.setVision(vision.isChecked());
         prefs.setActOnBehalf(actOnBehalf.isChecked());
         prefs.setConfirmBeforeSend(confirmSend.isChecked());
+        OpenAiClient.preconnect(prefs.baseUrl(), prefs.apiKey());
         Tts t = Tts.shared;
         if (t != null) t.applySettings(prefs.voice(), prefs.speed(), prefs.muted());
         return true;

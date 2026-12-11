@@ -95,6 +95,7 @@ public class Agent {
                 + "- لو الشاشة مش معروفة اقراها بـread_screen قبل أي ضغط/كتابة، ولو الاسم مش متأكد استخدم find_and_open بدل type_text+click.\n"
                 + "- متقولش إنك عملت حاجة إلا لو نتيجة الأداة قالت كده. لو أداة فشلت قول السبب باختصار ومتكررش نفس المحاولة.\n"
                 + "- مفيش روت ولا كلمات سر ولا أوامر شل. ومفيش نوافذ تأكيد: نفّذ على طول.\n"
+                + "- أي إرسال رسالة: استخدم send_message (بيكتب ويبعت ويتأكد). متقولش «اتبعتت» غير لو النتيجة فيها «اتبعتت ✓»؛ لو فيها «مش عارف أبعت» قول للمستخدم كده يبعت بإيده.\n"
                 + "الجهاز: أندرويد " + Build.VERSION.RELEASE + "، خدمة الوصول " + (acc ? "مفعّلة" : "مقفولة")
                 + (acc ? "" : " (لو محتاجها قول للمستخدم يفعّلها)") + ".";
     }
@@ -105,6 +106,7 @@ public class Agent {
                 + "أو لما تخلص: {\"final\":\"النص اللي هيتقال للمستخدم\"}\n"
                 + "نفّذ كل خطوات الطلب بالترتيب. لو محتاج نتيجة أداة قبل اللي بعدها، ابعت خطوة واحدة بس واستنى النتيجة.\n"
                 + "نفس القواعد: نفّذ فعلاً، متدّعيش، سؤال واحد لو الطلب ناقص، ومفيش روت ولا كلمات سر.\n"
+                + "الإرسال بـsend_message، ومتقولش اتبعتت غير لو النتيجة فيها «اتبعتت ✓».\n"
                 + "الأدوات:\n" + Tools.compactSpec();
     }
 
@@ -129,9 +131,18 @@ public class Agent {
         l.onProgress("بشتغل…");
         int maxRounds = planMode ? MAX_PLAN_ROUNDS : MAX_ROUNDS;
         for (int round = 0; round < maxRounds && !cancelled; round++) {
+            final java.util.LinkedHashMap<String, String> early = new java.util.LinkedHashMap<>();
             OpenAiClient.Reply r;
             try {
-                r = callModel();
+                r = callModel(new OpenAiClient.ToolSink() {
+                    @Override
+                    public void onToolCall(String id, String name, String argsJson) {
+                        if (cancelled || name == null || name.isEmpty()) return;
+                        JSONObject args = parseArgs(argsJson);
+                        String res = runTool(name, args);
+                        early.put(id, res);
+                    }
+                });
                 diag(null, r);
             } catch (Exception e) {
                 String msg = e.getMessage() == null ? "فشل الاتصال بالموديل." : e.getMessage();
@@ -152,7 +163,21 @@ public class Agent {
                 messages.put(r.message);
                 for (int i = 0; i < r.toolCalls.length() && !cancelled; i++) {
                     JSONObject tc = r.toolCalls.optJSONObject(i);
-                    if (tc != null) executeToolCall(tc);
+                    if (tc == null) continue;
+                    String id = tc.optString("id", "call_" + i);
+                    String name = "";
+                    String argsRaw = "{}";
+                    try {
+                        JSONObject fn = tc.getJSONObject("function");
+                        name = fn.optString("name", "");
+                        argsRaw = fn.optString("arguments", "{}");
+                    } catch (JSONException e) {
+                        continue;
+                    }
+                    if (name.isEmpty()) continue;
+                    String result = early.containsKey(id) ? early.get(id) : runTool(name, parseArgs(argsRaw));
+                    appendToolMessage(id, result);
+                    maybeAttachShot(name, result);
                 }
                 emptyRetries = 0;
                 continue;
@@ -229,10 +254,10 @@ public class Agent {
         saveHistory(userText, out);
     }
 
-    private OpenAiClient.Reply callModel() throws Exception {
+    private OpenAiClient.Reply callModel(OpenAiClient.ToolSink sink) throws Exception {
         JSONArray tools = planMode ? null : Tools.schemaCached();
-        return OpenAiClient.chat(prefs.baseUrl(), prefs.apiKey(), prefs.model(),
-                messages, tools, MAX_TOKENS);
+        return OpenAiClient.chatStream(prefs.baseUrl(), prefs.apiKey(), prefs.model(),
+                messages, tools, MAX_TOKENS, sink);
     }
 
     private void switchToPlanMode(String why) {
@@ -257,8 +282,7 @@ public class Agent {
             JSONObject args = st.optJSONObject("args");
             if (args == null) args = new JSONObject();
             toolSteps++;
-            l.onProgress("بينفذ: " + Tools.labelAr(name) + " — خطوة " + toolSteps
-                    + (expectedSteps > 1 ? " من " + expectedSteps : ""));
+            l.onProgress(Tools.verbAr(name) + (expectedSteps > 1 ? " — خطوة " + toolSteps + " من " + expectedSteps : ""));
             String result = tools.run(name, args);
             l.onTool(name, result);
             if (!looksFailure(result)) done.add(new String[]{name, result});
@@ -285,30 +309,25 @@ public class Agent {
         }
     }
 
-    private void executeToolCall(JSONObject tc) {
-        String callId = tc.optString("id", "call_" + toolSteps);
-        String name = "";
-        String argsRaw = "{}";
+    private static JSONObject parseArgs(String raw) {
         try {
-            JSONObject fn = tc.getJSONObject("function");
-            name = fn.optString("name", "");
-            argsRaw = fn.optString("arguments", "{}");
+            return raw == null || raw.trim().isEmpty() ? new JSONObject() : new JSONObject(raw);
         } catch (JSONException e) {
-            return;
+            return new JSONObject();
         }
-        if (name.isEmpty()) return;
-        JSONObject args;
-        try {
-            args = argsRaw.trim().isEmpty() ? new JSONObject() : new JSONObject(argsRaw);
-        } catch (JSONException e) {
-            args = new JSONObject();
-        }
+    }
+
+    /** بينفذ أداة واحدة ويرجع نتيجتها (من غير ما يضيف رسالة). */
+    private String runTool(String name, JSONObject args) {
         toolSteps++;
-        l.onProgress("بينفذ: " + Tools.labelAr(name) + " — خطوة " + toolSteps
-                + (expectedSteps > 1 ? " من " + expectedSteps : ""));
+        l.onProgress(Tools.verbAr(name) + (expectedSteps > 1 ? " — خطوة " + toolSteps + " من " + expectedSteps : ""));
         String result = tools.run(name, args);
         l.onTool(name, result);
         if (!looksFailure(result)) done.add(new String[]{name, result});
+        return result;
+    }
+
+    private void appendToolMessage(String callId, String result) {
         try {
             JSONObject tm = new JSONObject();
             tm.put("role", "tool");
@@ -317,6 +336,9 @@ public class Agent {
             messages.put(tm);
         } catch (JSONException ignored) {
         }
+    }
+
+    private void maybeAttachShot(String name, String result) {
         if ("screenshot".equals(name) && prefs.vision() && !cancelled) {
             attachScreenshot(messages, result);
         }

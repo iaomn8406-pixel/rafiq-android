@@ -34,7 +34,7 @@ public class SettingsActivity extends Activity {
     private EditText customBaseUrl, apiKey, manualModel;
     private TextView resolvedUrl, modelHint, testResult, voiceWarning, accStatus;
     private SeekBar speed;
-    private CheckBox vision, bgService, bubble, autoListen;
+    private CheckBox vision, bgService, bubble, autoListen, actOnBehalf;
     private Button btnMute, btnTest, btnFetchModels;
 
     private final List<String> modelItems = new ArrayList<>();
@@ -68,6 +68,14 @@ public class SettingsActivity extends Activity {
         bgService = (CheckBox) findViewById(R.id.bgService);
         bubble = (CheckBox) findViewById(R.id.bubble);
         autoListen = (CheckBox) findViewById(R.id.autoListen);
+        actOnBehalf = (CheckBox) findViewById(R.id.actOnBehalf);
+        actOnBehalf.setChecked(prefs.actOnBehalf());
+        actOnBehalf.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton b, boolean checked) {
+                prefs.setActOnBehalf(checked);
+            }
+        });
         bgService.setChecked(prefs.bgService() || RafiqService.running);
         bubble.setChecked(prefs.bubble());
         autoListen.setChecked(prefs.autoListen());
@@ -501,6 +509,7 @@ public class SettingsActivity extends Activity {
         prefs.setVoice(selectedVoice());
         prefs.setSpeed(0.5f + speed.getProgress() * 0.1f);
         prefs.setVision(vision.isChecked());
+        prefs.setActOnBehalf(actOnBehalf.isChecked());
         Tts t = Tts.shared;
         if (t != null) t.applySettings(prefs.voice(), prefs.speed(), prefs.muted());
         return true;

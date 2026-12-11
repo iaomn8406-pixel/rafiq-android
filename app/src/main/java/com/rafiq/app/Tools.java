@@ -43,6 +43,7 @@ public class Tools {
     private final Prefs prefs;
     private final Tts tts;
     private final Confirmer confirmer;
+    private String lastTyped = "";
 
     public Tools(Activity act, Prefs prefs, Tts tts, Confirmer confirmer) {
         this.act = act;
@@ -192,6 +193,11 @@ public class Tools {
                             .put("screen", p("string", "accessibility أو wifi أو bluetooth أو battery أو sound أو display أو tts أو notifications"))
                             .put("package", p("string", "اسم الحزمة لو عايز صفحة تطبيق معين (اختياري)")),
                     new String[]{"screen"}));
+            arr.put(tool("read_notifications", "يقرا آخر الإشعارات اللي وصلت على الموبايل من أي تطبيق.",
+                    new JSONObject()
+                            .put("limit", p("integer", "عدد الإشعارات (1-30، الافتراضي 10)"))
+                            .put("app", p("string", "فلترة باسم تطبيق أو جزء منه (اختياري)")),
+                    null));
         } catch (JSONException e) {
             return new JSONArray();
         }
@@ -223,6 +229,7 @@ public class Tools {
             if ("cancel_timer".equals(name)) return cancelTimer(a.optInt("id", -1));
             if ("uninstall_app".equals(name)) return uninstall(a.optString("app", ""));
             if ("open_settings".equals(name)) return openSettings(a.optString("screen", ""), a.optString("package", ""));
+            if ("read_notifications".equals(name)) return readNotifications(a);
             return "أداة غير معروفة: " + name;
         } catch (Throwable t) {
             return "خطأ في " + name + ": " + t.getClass().getSimpleName()
@@ -337,33 +344,108 @@ public class Tools {
     private String click(JSONObject a) {
         RafiqAccessibilityService s = acc();
         if (s == null) return noAcc();
+        if (!prefs.actOnBehalf()) return gateMsg();
         String text = a.optString("text", "");
+        int idx = a.optInt("index", -1);
+        String target = text.isEmpty() ? s.textOf(idx) : text;
+        if (looksLikeSend(target)) {
+            String stop = guardSend(target);
+            if (stop != null) return stop;
+        }
         if (!text.isEmpty()) {
             String r = s.clickText(text);
             MovementLog.add(act, "ضغط على نص: " + text);
             return r;
         }
         if (!a.has("index")) return "محتاج index من read_screen أو text.";
-        int idx = a.optInt("index", -1);
         String r = s.clickIndex(idx);
         MovementLog.add(act, "ضغط على عنصر #" + idx);
+        if (looksLikeSend(target)) lastTyped = "";
         return r;
     }
 
     private String typeText(JSONObject a) {
         RafiqAccessibilityService s = acc();
         if (s == null) return noAcc();
+        if (!prefs.actOnBehalf()) return gateMsg();
         String text = a.optString("text", "");
         if (s.focusedIsPassword()) {
             boolean ok = confirmer.confirm("كتابة في خانة سرية", "الخانة اللي عليها المؤشر خانة كلمة سر. أكتب فيها \"" + text + "\"؟");
             if (!ok) return "المستخدم رفض الكتابة في الخانة السرية.";
         }
         String r = s.typeText(text);
+        lastTyped = text;
         MovementLog.add(act, "كتابة نص (" + text.length() + " حرف)");
         if (a.optBoolean("submit", false)) {
+            String stop = guardSend("إرسال");
+            if (stop != null) return r + " | " + stop;
             r += " | " + s.submit();
+            lastTyped = "";
         }
         return r;
+    }
+
+    /** ميزة «ينفذ نيابة عني» مقفولة؟ */
+    private String gateMsg() {
+        return "ميزة «ينفذ نيابة عني» مقفولة من إعدادات رفيق، فمش مسموح لي أضغط أو أكتب في تطبيقات تانية. "
+                + "قول للمستخدم يفعّلها من الإعدادات لو عايز.";
+    }
+
+    /** نص الزرار ده يبان زي إرسال/رد؟ */
+    private static boolean looksLikeSend(String target) {
+        if (target == null) return false;
+        String t = norm(target).replace("أ", "ا").replace("إ", "ا");
+        if (t.isEmpty() || t.length() > 30) return false;
+        String[] keys = {"ارسال", "ارسل", "ابعت", "send", "reply", "رد", "نشر", "post",
+                "تغريد", "submit", "بعث", "اجابه", "answer", "share", "مشاركه"};
+        for (String k : keys) {
+            if (t.contains(k)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * تأكيد إلزامي قبل أي إرسال باسم المستخدم.
+     * بيرجع null لو المستخدم وافق، أو رسالة الاعتذار لو رفض.
+     */
+    private String guardSend(String target) {
+        RafiqAccessibilityService s = acc();
+        String pkg = s == null ? "" : s.currentPackage();
+        String where = pkg.isEmpty() ? "التطبيق الحالي" : appLabelOf(pkg) + " (" + pkg + ")";
+        String draft = lastTyped == null ? "" : lastTyped.trim();
+        StringBuilder d = new StringBuilder();
+        d.append("هيتبعت باسمك من ").append(where).append(":\n\n");
+        if (draft.isEmpty()) {
+            d.append("«").append(target).append("»\n\n");
+        } else {
+            d.append("«").append(draft.length() > 300 ? draft.substring(0, 300) + "…" : draft).append("»\n\n");
+            d.append("الزرار: ").append(target).append("\n\n");
+        }
+        d.append("تبعت ولا ألغي؟");
+        boolean ok = confirmer.confirm("تأكيد إرسال", d.toString());
+        MovementLog.add(act, (ok ? "المستخدم وافق على الإرسال في " : "المستخدم رفض الإرسال في ") + where);
+        if (!ok) return "المستخدم رفض الإرسال، ومبعتش حاجة. اسأله عايز يعدّل النص ولا يلغي.";
+        return null;
+    }
+
+    private String appLabelOf(String pkg) {
+        try {
+            PackageManager pm = act.getPackageManager();
+            return pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString();
+        } catch (Exception e) {
+            return pkg == null ? "" : pkg;
+        }
+    }
+
+    private String readNotifications(JSONObject a) {
+        if (!RafiqNotificationService.isEnabled(act)) {
+            return "قراءة الإشعارات مش مفعّلة. المستخدم يفعّلها من: الإعداد والصلاحيات ← «قراءة الإشعارات» ← رفيق.";
+        }
+        int limit = a.optInt("limit", 10);
+        if (limit < 1) limit = 10;
+        if (limit > 30) limit = 30;
+        MovementLog.add(act, "قراءة الإشعارات (" + limit + ")");
+        return RafiqNotificationService.format(limit, a.optString("app", ""));
     }
 
     private String pressKey(String key) {

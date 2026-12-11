@@ -153,6 +153,23 @@ public class PermissionsActivity extends Activity {
                     }
                 });
 
+        addRow("٧. قراءة الإشعارات",
+                "عشان رفيق يعرف إيه اللي وصل في أي تطبيق (رسالة، طلب، تنبيه) ويقدر يتصرف. قراءة بس من هنا — مفيش رد ولا إرسال من الإشعار، وأي إرسال بياخد تأكيد منك.",
+                RafiqNotificationService.isEnabled(this),
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
+                        } catch (Exception e) {
+                            try {
+                                startActivity(new Intent(Settings.ACTION_SETTINGS));
+                            } catch (Exception ignored) {
+                            }
+                        }
+                    }
+                });
+
         addRow("سامسونج: الزرار الجانبي",
                 "على أجهزة سامسونج: الإعدادات ← الميزات المتقدمة ← الزرار الجانبي ← ضغطتان ← «فتح رفيق». ده بيشتغل بدل الضغط المطول على الهوم.",
                 true,

@@ -179,6 +179,16 @@ public class RafiqAccessibilityService extends AccessibilityService {
         return "مش قادر أدوس على العنصر ده.";
     }
 
+    /** نص العنصر برقمه (أو وصفه) — للتحقق من إنه زرار إرسال قبل ما ندوس. */
+    public String textOf(int index) {
+        if (index < 0 || index >= snapshot.size()) return "";
+        NodeRef r = snapshot.get(index);
+        if (r == null) return "";
+        String t = r.text == null ? "" : r.text;
+        if (t.isEmpty() && r.desc != null) t = r.desc;
+        return t;
+    }
+
     public String clickText(String query) {
         if (snapshot.isEmpty()) describeScreen();
         String q = norm(query);

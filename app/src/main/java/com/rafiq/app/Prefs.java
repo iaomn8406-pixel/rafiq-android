@@ -130,6 +130,15 @@ public class Prefs {
         sp.edit().putBoolean("auto_listen", v).apply();
     }
 
+    /** «ينفذ نيابة عني»: بيسمح للأدوات اللي بتضغط/تكتب في تطبيقات تانية. */
+    public boolean actOnBehalf() {
+        return sp.getBoolean("act_on_behalf", true);
+    }
+
+    public void setActOnBehalf(boolean v) {
+        sp.edit().putBoolean("act_on_behalf", v).apply();
+    }
+
     public void setTimers(String json) {
         sp.edit().putString("timers", json).apply();
     }

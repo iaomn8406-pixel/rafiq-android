@@ -348,6 +348,37 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:text="ينفذ نيابة عني"
+            android:textSize="18sp"
+            android:textStyle="bold"
+            android:textColor="@color/accent" />
+
+        <CheckBox
+            android:id="@+id/actOnBehalf"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="ينفذ نيابة عني (يضغط ويكتب في أي تطبيق)"
+            android:textColor="@color/text"
+            android:textSize="13sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="الميزة دي بتستخدم خدمة الوصول عشان رفيق يفتح التطبيقات ويقرا شاشتها ويكتب ويضغط بدالك. بعض التطبيقات بتمنع ده (زي تطبيقات البنوك وشاشات الدفع). وأي رسالة أو رد هيتبعت باسمك، بيظهرلك تأكيد فيه النص والمستلم قبل الإرسال، وتقدر تلغي. مفيش إرسال تلقائي، ومفيش قراءة لكلمات السر."
+            android:textSize="11sp"
+            android:textColor="@color/muted" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="14dp"
+            android:layout_marginBottom="10dp"
+            android:background="@color/surface2" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
             android:text="خدمة الوصول (Accessibility)"
             android:textSize="18sp"
             android:textStyle="bold"
@@ -417,7 +448,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="رفيق 0.3.0 — نسخة أندرويد. المفتاح والمحادثة بيتخزنوا على الجهاز بس (SharedPreferences خاصة بالتطبيق)."
+            android:text="رفيق 0.4.0 — نسخة أندرويد. المفتاح والمحادثة بيتخزنوا على الجهاز بس (SharedPreferences خاصة بالتطبيق)."
             android:textSize="11sp"
             android:textColor="@color/muted" />
     </LinearLayout>

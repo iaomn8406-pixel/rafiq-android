@@ -1,0 +1,127 @@
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
+import com.sun.net.httpserver.HttpServer;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.InetSocketAddress;
+import java.util.HashSet;
+import java.util.Set;
+
+/** اختبار JVM لطبقة الموديل + مخطط الأدوات (مش جزء من التطبيق). */
+public class SmokeTest {
+
+    static int fails = 0;
+
+    static void check(boolean ok, String what) {
+        System.out.println((ok ? "PASS  " : "FAIL  ") + what);
+        if (!ok) fails++;
+    }
+
+    public static void main(String[] args) throws Exception {
+        JSONArray tools = com.rafiq.app.Tools.schema();
+        check(tools.length() >= 18, "عدد الأدوات = " + tools.length());
+        Set<String> names = new HashSet<>();
+        boolean shape = true;
+        for (int i = 0; i < tools.length(); i++) {
+            JSONObject t = tools.getJSONObject(i);
+            JSONObject fn = t.getJSONObject("function");
+            names.add(fn.getString("name"));
+            if (!"function".equals(t.getString("type"))) shape = false;
+            if (fn.getString("description").trim().isEmpty()) shape = false;
+            JSONObject p = fn.getJSONObject("parameters");
+            if (!"object".equals(p.getString("type"))) shape = false;
+            if (!p.has("properties")) shape = false;
+        }
+        check(shape, "كل أداة ليها type/function/name/description/parameters");
+        check(names.size() == tools.length(), "أسماء الأدوات فريدة (" + names.size() + ")");
+        check(names.contains("read_screen") && names.contains("open_app") && names.contains("click")
+                && names.contains("type_text") && names.contains("screenshot") && names.contains("set_timer"),
+                "الأدوات الأساسية موجودة");
+
+        final String[] captured = new String[2];
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/chat/completions", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange ex) throws IOException {
+                captured[0] = ex.getRequestMethod();
+                captured[1] = new String(readAll(ex.getRequestBody()), "UTF-8");
+                String auth = ex.getRequestHeaders().getFirst("Authorization");
+                if (auth == null || !auth.contains("good-key")) {
+                    send(ex, 401, "{\"error\":{\"message\":\"invalid api key\"}}");
+                    return;
+                }
+                JSONObject req = new JSONObject(captured[1]);
+                JSONArray msgs = req.getJSONArray("messages");
+                String last = msgs.getJSONObject(msgs.length() - 1).optString("content", "");
+                if (last.contains("tool_result_present")) {
+                    send(ex, 200, "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"تمام، قريت الشاشة.\"}}]}");
+                } else {
+                    send(ex, 200, "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":null,"
+                            + "\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\",\"function\":"
+                            + "{\"name\":\"read_screen\",\"arguments\":\"{}\"}}]}}]}");
+                }
+            }
+        });
+        server.start();
+        String base = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1";
+
+        JSONArray msgs = new JSONArray();
+        JSONObject m = new JSONObject();
+        m.put("role", "user");
+        m.put("content", "اقرا الشاشة يا رفيق");
+        msgs.put(m);
+
+        com.rafiq.app.OpenAiClient.Reply r =
+                com.rafiq.app.OpenAiClient.chat(base, "good-key", "test-model", msgs, tools, 0);
+        check("POST".equals(captured[0]), "الطلب POST");
+        JSONObject sent = new JSONObject(captured[1]);
+        check("test-model".equals(sent.getString("model")), "اسم الموديل اتبعت");
+        check(sent.getJSONArray("tools").length() == tools.length(), "الأدوات اتبعتت في الطلب");
+        check("اقرا الشاشة يا رفيق".equals(sent.getJSONArray("messages").getJSONObject(0).getString("content")),
+                "العربي رجع زي ما هو (UTF-8 سليم)");
+        check(r.toolCalls != null && r.toolCalls.length() == 1, "اتقرا tool_call واحد");
+        check("read_screen".equals(r.toolCalls.getJSONObject(0).getJSONObject("function").getString("name")),
+                "اسم الأداة اللي رجعت صح");
+
+        try {
+            com.rafiq.app.OpenAiClient.chat(base, "bad", "m", msgs, null, 0);
+            check(false, "المفروض المفتاح الغلط يفشل");
+        } catch (IOException e) {
+            check(e.getMessage().contains("401"), "خطأ 401 اترجم لرسالة عربية: " + e.getMessage());
+        }
+
+        JSONArray msgs2 = new JSONArray();
+        JSONObject u = new JSONObject();
+        u.put("role", "user");
+        u.put("content", "tool_result_present");
+        msgs2.put(u);
+        com.rafiq.app.OpenAiClient.Reply r2 =
+                com.rafiq.app.OpenAiClient.chat(base, "good-key", "test-model", msgs2, tools, 0);
+        check(r2.toolCalls == null && "تمام، قريت الشاشة.".equals(r2.content), "رد نصي عادي اتقرا صح");
+
+        server.stop(0);
+        System.out.println(fails == 0 ? "== ALL PASS" : ("== FAILS: " + fails));
+        if (fails > 0) System.exit(1);
+    }
+
+    static void send(HttpExchange ex, int code, String body) throws IOException {
+        byte[] b = body.getBytes("UTF-8");
+        ex.getResponseHeaders().add("Content-Type", "application/json; charset=utf-8");
+        ex.sendResponseHeaders(code, b.length);
+        ex.getResponseBody().write(b);
+        ex.close();
+    }
+
+    static byte[] readAll(InputStream in) throws IOException {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        byte[] buf = new byte[4096];
+        int n;
+        while ((n = in.read(buf)) > 0) b.write(buf, 0, n);
+        return b.toByteArray();
+    }
+}

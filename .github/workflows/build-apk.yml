@@ -1,0 +1,41 @@
+name: build-apk
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install SDK pieces
+        run: sdkmanager --install "platforms;android-34" "build-tools;34.0.0"
+
+      # التوقيع اختياري: لو الـSecrets موجودة بيطلع APK موقّع، غير كده بيطلع unsigned.
+      - name: Build APK
+        env:
+          RAFIQ_KEYSTORE_B64: ${{ secrets.RAFIQ_KEYSTORE_B64 }}
+          RAFIQ_KS_PASS: ${{ secrets.RAFIQ_KS_PASS }}
+          RAFIQ_KS_ALIAS: ${{ secrets.RAFIQ_KS_ALIAS }}
+        run: |
+          chmod +x build-apk.sh
+          if [ -n "${RAFIQ_KEYSTORE_B64:-}" ]; then
+            mkdir -p "$RUNNER_TEMP/signing"
+            printf '%s' "$RAFIQ_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/signing/rafiq.jks"
+            export RAFIQ_KEYSTORE="$RUNNER_TEMP/signing/rafiq.jks"
+          fi
+          ./build-apk.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rafiq-apk
+          path: dist/*.apk

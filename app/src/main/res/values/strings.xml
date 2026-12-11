@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">رفيق</string>
+    <string name="settings_title">إعدادات رفيق</string>
+    <string name="hint_input">اكتب أو دوس على المايك…</string>
+    <string name="send">إرسال</string>
+    <string name="stop">إيقاف</string>
+    <string name="mic">🎤</string>
+    <string name="settings">⚙</string>
+    <string name="log">السجل</string>
+    <string name="acc_label">رفيق — خدمة الوصول</string>
+    <string name="acc_desc">رفيق بيستخدم خدمة الوصول عشان يقرا الشاشة ويضغط ويكتب بدالك لما تطلب منه. الخدمة بتشتغل بس وقت ما انت بتستخدم رفيق، ومفيش أي حاجة بتتبعت لمكان تاني غير لمزود الموديل اللي انت حاطط مفتاحه في الإعدادات.</string>
+    <string name="welcome">أهلاً، أنا رفيق. اكتب أو قول عايز إيه وأنا أنفذه على الموبايل.</string>
+    <string name="need_key">لسه محتاج تحط مفتاح الـAPI من الإعدادات الأول.</string>
+    <string name="no_arabic_voice">مفيش صوت عربي على الجهاز — نزّل صوت عربي من إعدادات النظام (النطق الصوتي) عشان رفيق يرد بالعربي.</string>
+</resources>

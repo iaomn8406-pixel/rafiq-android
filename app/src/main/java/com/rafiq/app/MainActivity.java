@@ -1,0 +1,356 @@
+package com.rafiq.app;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.speech.RecognizerIntent;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+public class MainActivity extends Activity implements Tools.Confirmer {
+
+    private static final int REQ_SPEECH = 101;
+    private static final int REQ_NOTIF = 102;
+
+    private Prefs prefs;
+    private Tts tts;
+    private Tools tools;
+    private Agent agent;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+
+    private LinearLayout chat;
+    private ScrollView scroll;
+    private EditText input;
+    private Button btnSend, btnStop, btnLog, btnSettings;
+    private TextView status, logText;
+    private ScrollView logScroll;
+    private boolean logOpen;
+    private boolean voiceHintShown;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        setContentView(R.layout.activity_main);
+
+        prefs = new Prefs(this);
+        chat = (LinearLayout) findViewById(R.id.chat);
+        scroll = (ScrollView) findViewById(R.id.scroll);
+        input = (EditText) findViewById(R.id.input);
+        btnSend = (Button) findViewById(R.id.btnSend);
+        btnStop = (Button) findViewById(R.id.btnStop);
+        btnLog = (Button) findViewById(R.id.btnLog);
+        btnSettings = (Button) findViewById(R.id.btnSettings);
+        status = (TextView) findViewById(R.id.status);
+        logText = (TextView) findViewById(R.id.logText);
+        logScroll = (ScrollView) findViewById(R.id.logScroll);
+
+        tts = new Tts();
+        tts.init(this, new Tts.Listener() {
+            @Override
+            public void onReady(boolean ok, String error) {
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        updateStatus();
+                    }
+                });
+            }
+
+            @Override
+            public void onSpeaking(boolean speaking) {
+            }
+        });
+        tts.applySettings(prefs.voice(), prefs.speed(), prefs.muted());
+
+        tools = new Tools(this, prefs, tts, this);
+        agent = new Agent();
+
+        btnSend.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                send();
+            }
+        });
+        btnStop.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                agent.cancel();
+                tts.stop();
+                addBubble("وقفت.", false);
+            }
+        });
+        btnSettings.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(MainActivity.this, SettingsActivity.class));
+            }
+        });
+        btnLog.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                logOpen = !logOpen;
+                logScroll.setVisibility(logOpen ? View.VISIBLE : View.GONE);
+                if (logOpen) refreshLog();
+            }
+        });
+        findViewById(R.id.btnMic).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startVoice();
+            }
+        });
+        input.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            @Override
+            public boolean onEditorAction(TextView v, int actionId, android.view.KeyEvent event) {
+                if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE) {
+                    send();
+                    return true;
+                }
+                return false;
+            }
+        });
+        status.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (RafiqAccessibilityService.INSTANCE == null) {
+                    try {
+                        startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+        });
+
+        if (!prefs.welcomed()) {
+            addBubble(getString(R.string.welcome), false);
+            prefs.setWelcomed();
+        }
+        if (!prefs.configured()) {
+            startActivity(new Intent(this, SettingsActivity.class));
+        }
+        askNotificationPermission();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        tts.applySettings(prefs.voice(), prefs.speed(), prefs.muted());
+        updateStatus();
+    }
+
+    @Override
+    protected void onDestroy() {
+        try {
+            agent.cancel();
+        } catch (Exception ignored) {
+        }
+        tts.shutdown();
+        super.onDestroy();
+    }
+
+    private void askNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_NOTIF);
+            }
+        }
+    }
+
+    private void updateStatus() {
+        boolean acc = RafiqAccessibilityService.INSTANCE != null;
+        String voice;
+        if (prefs.muted()) voice = "مكتوم";
+        else voice = tts.ready() ? "شغال" : "…";
+        status.setText("الوصول: " + (acc ? "مفعّلة" : "مقفولة") + " · الصوت: " + voice);
+        status.setTextColor(acc ? 0xFF3FB950 : 0xFFF85149);
+    }
+
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density);
+    }
+
+    private void addBubble(String text, boolean user) {
+        if (text == null || text.trim().isEmpty()) return;
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(15f);
+        tv.setTextColor(user ? Color.WHITE : 0xFFE6EDF3);
+        tv.setTextDirection(View.TEXT_DIRECTION_RTL);
+        GradientDrawable g = new GradientDrawable();
+        g.setCornerRadius(dp(16));
+        g.setColor(user ? 0xFF1F6FEB : 0xFF1F2630);
+        tv.setBackground(g);
+        int pad = dp(12);
+        tv.setPadding(pad, dp(9), pad, dp(9));
+        tv.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.85));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.gravity = user ? Gravity.START : Gravity.END;
+        lp.setMargins(0, dp(4), 0, dp(4));
+        chat.addView(tv, lp);
+        scroll.post(new Runnable() {
+            @Override
+            public void run() {
+                scroll.fullScroll(View.FOCUS_DOWN);
+            }
+        });
+    }
+
+    private void refreshLog() {
+        List<String> lines = MovementLog.recent(this, 60);
+        StringBuilder sb = new StringBuilder();
+        for (String l : lines) sb.append(l).append('\n');
+        logText.setText(sb.length() == 0 ? "مفيش حركات لسه." : sb.toString());
+    }
+
+    private void addLog(final String line) {
+        MovementLog.add(this, line);
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                if (logOpen) refreshLog();
+            }
+        });
+    }
+
+    private void send() {
+        final String text = input.getText().toString().trim();
+        if (text.isEmpty()) return;
+        input.setText("");
+        addBubble(text, true);
+        MovementLog.add(this, "طلب: " + (text.length() > 80 ? text.substring(0, 80) + "…" : text));
+        agent.start(this, prefs, tts, tools, text, new Agent.Listener() {
+            @Override
+            public void onAssistant(final String t) {
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        addBubble(t, false);
+                        if (!prefs.muted() && tts.ready() && !tts.arabicOk() && !voiceHintShown) {
+                            voiceHintShown = true;
+                            addBubble(getString(R.string.no_arabic_voice), false);
+                        }
+                    }
+                });
+            }
+
+            @Override
+            public void onTool(final String name, final String result) {
+                String first = result == null ? "" : result.split("\n")[0];
+                if (first.length() > 70) first = first.substring(0, 70) + "…";
+                addLog("أداة " + name + ": " + first);
+            }
+
+            @Override
+            public void onError(final String message) {
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        addBubble("مشكلة: " + message, false);
+                        updateStatus();
+                    }
+                });
+            }
+
+            @Override
+            public void onBusy(final boolean busy) {
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        btnSend.setVisibility(busy ? View.GONE : View.VISIBLE);
+                        btnStop.setVisibility(busy ? View.VISIBLE : View.GONE);
+                    }
+                });
+            }
+        });
+    }
+
+    private void startVoice() {
+        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-EG");
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ar-EG");
+        i.putExtra(RecognizerIntent.EXTRA_PROMPT, "اتكلم…");
+        try {
+            startActivityForResult(i, REQ_SPEECH);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "مفيش تطبيق تعرّف صوت على الجهاز. نزّل Google app أو اكتب بالكلام.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req == REQ_SPEECH && res == RESULT_OK && data != null) {
+            ArrayList<String> r = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+            if (r != null && !r.isEmpty()) {
+                input.setText(r.get(0));
+                input.setSelection(input.getText().length());
+                send();
+            }
+        }
+    }
+
+    /** تأكيد الحركات الخطيرة: بيوقف الوكيل لحد ما المستخدم يرد. */
+    @Override
+    public boolean confirm(final String title, final String detail) {
+        if (Looper.myLooper() == Looper.getMainLooper()) return false;
+        final CountDownLatch latch = new CountDownLatch(1);
+        final boolean[] answer = {false};
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    new AlertDialog.Builder(MainActivity.this)
+                            .setTitle(title)
+                            .setMessage(detail)
+                            .setCancelable(false)
+                            .setPositiveButton("نفّذ", new DialogInterface.OnClickListener() {
+                                @Override
+                                public void onClick(DialogInterface d, int w) {
+                                    answer[0] = true;
+                                    latch.countDown();
+                                }
+                            })
+                            .setNegativeButton("إلغاء", new DialogInterface.OnClickListener() {
+                                @Override
+                                public void onClick(DialogInterface d, int w) {
+                                    answer[0] = false;
+                                    latch.countDown();
+                                }
+                            })
+                            .show();
+                } catch (Exception e) {
+                    latch.countDown();
+                }
+            }
+        });
+        try {
+            latch.await(120, TimeUnit.SECONDS);
+        } catch (InterruptedException ignored) {
+        }
+        return answer[0];
+    }
+}

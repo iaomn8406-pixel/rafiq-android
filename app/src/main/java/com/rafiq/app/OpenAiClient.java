@@ -123,6 +123,51 @@ public class OpenAiClient {
         return t.isEmpty() ? "الاتصال شغال (رد فاضي)." : "الاتصال شغال. الموديل رد: " + t;
     }
 
+    /** بجيب قايمة الموديلات من /models عند المزود. */
+    public static java.util.List<String> listModels(String baseUrl, String key) throws IOException {
+        String url = trimSlash(baseUrl) + "/models";
+        HttpURLConnection c;
+        try {
+            c = (HttpURLConnection) new URL(url).openConnection();
+        } catch (Exception e) {
+            throw new IOException("الرابط غلط: " + url);
+        }
+        current = c;
+        try {
+            c.setRequestMethod("GET");
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            c.setRequestProperty("Authorization", "Bearer " + key);
+            c.setRequestProperty("Accept", "application/json");
+            int code = c.getResponseCode();
+            String text = readAll(code >= 400 ? c.getErrorStream() : c.getInputStream());
+            if (code >= 400) throw new IOException(errorFor(code, text));
+            JSONObject json = new JSONObject(text);
+            JSONArray data = json.optJSONArray("data");
+            if (data == null) data = json.optJSONArray("models");
+            java.util.List<String> out = new java.util.ArrayList<>();
+            if (data != null) {
+                for (int i = 0; i < data.length(); i++) {
+                    JSONObject o = data.optJSONObject(i);
+                    if (o == null) continue;
+                    String id = o.optString("id", o.optString("name", ""));
+                    if (!id.isEmpty()) out.add(id);
+                }
+            }
+            java.util.Collections.sort(out, String.CASE_INSENSITIVE_ORDER);
+            if (out.isEmpty()) throw new IOException("المزود رجّع قايمة فاضية.");
+            return out;
+        } catch (org.json.JSONException e) {
+            throw new IOException("رد /models مش JSON صالح: " + e.getMessage());
+        } finally {
+            current = null;
+            try {
+                c.disconnect();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
     private static String readAll(InputStream in) throws IOException {
         if (in == null) return "";
         BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));

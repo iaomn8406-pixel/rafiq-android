@@ -45,6 +45,17 @@ public class SmokeTest {
 
         final String[] captured = new String[2];
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/models", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange ex) throws IOException {
+                String auth = ex.getRequestHeaders().getFirst("Authorization");
+                if (auth == null || !auth.contains("good-key")) {
+                    send(ex, 401, "{\"error\":{\"message\":\"invalid api key\"}}");
+                    return;
+                }
+                send(ex, 200, "{\"data\":[{\"id\":\"zeta-model\"},{\"id\":\"alpha-model\"}]}");
+            }
+        });
         server.createContext("/v1/chat/completions", new HttpHandler() {
             @Override
             public void handle(HttpExchange ex) throws IOException {
@@ -103,6 +114,33 @@ public class SmokeTest {
         com.rafiq.app.OpenAiClient.Reply r2 =
                 com.rafiq.app.OpenAiClient.chat(base, "good-key", "test-model", msgs2, tools, 0);
         check(r2.toolCalls == null && "تمام، قريت الشاشة.".equals(r2.content), "رد نصي عادي اتقرا صح");
+
+        // قايمة الموديلات
+        java.util.List<String> models = com.rafiq.app.OpenAiClient.listModels(base, "good-key");
+        check(models.size() == 2 && models.get(0).equals("alpha-model") && models.get(1).equals("zeta-model"),
+                "/models اترتبت صح: " + models);
+        try {
+            com.rafiq.app.OpenAiClient.listModels(base, "bad");
+            check(false, "المفروض /models بمفتاح غلط يفشل");
+        } catch (IOException e) {
+            check(e.getMessage().contains("401"), "/models خطأ 401 اترجم: " + e.getMessage());
+        }
+
+        // المزودون
+        com.rafiq.app.Providers.P[] provs = com.rafiq.app.Providers.ALL;
+        java.util.Set<String> ids = new HashSet<>();
+        boolean provOk = true;
+        for (com.rafiq.app.Providers.P p : provs) {
+            ids.add(p.id);
+            if (p.custom) {
+                if (p.baseUrl != null && !p.baseUrl.isEmpty()) provOk = false;
+            } else {
+                if (p.baseUrl == null || !p.baseUrl.startsWith("http")) provOk = false;
+                if (p.fallback == null || p.fallback.length == 0) provOk = false;
+            }
+        }
+        check(provs.length >= 9 && ids.size() == provs.length, "المزودون: " + provs.length + " مزود بأسماء فريدة");
+        check(provOk, "كل مزود ليه رابط جاهز وقايمة احتياطية (والمخصص رابط فاضي)");
 
         server.stop(0);
         System.out.println(fails == 0 ? "== ALL PASS" : ("== FAILS: " + fails));

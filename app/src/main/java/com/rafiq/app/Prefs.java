@@ -12,12 +12,30 @@ public class Prefs {
         sp = c.getApplicationContext().getSharedPreferences(FILE, Context.MODE_PRIVATE);
     }
 
-    public String baseUrl() {
-        return sp.getString("base_url", "https://api.openai.com/v1");
+    public String provider() {
+        return sp.getString("provider", "openai");
     }
 
-    public void setBaseUrl(String v) {
-        sp.edit().putString("base_url", v.trim()).apply();
+    public void setProvider(String v) {
+        sp.edit().putString("provider", v == null ? "openai" : v).apply();
+    }
+
+    /** الرابط بيتحدد من المزود؛ وبيتكتب يدوي في حالة "مخصص" بس. */
+    public String baseUrl() {
+        Providers.P p = Providers.get(provider());
+        if (p.custom) {
+            String custom = sp.getString("custom_base_url", "").trim();
+            return custom.isEmpty() ? "http://localhost:11434/v1" : custom;
+        }
+        return p.baseUrl;
+    }
+
+    public String customBaseUrl() {
+        return sp.getString("custom_base_url", "");
+    }
+
+    public void setCustomBaseUrl(String v) {
+        sp.edit().putString("custom_base_url", v == null ? "" : v.trim()).apply();
     }
 
     public String apiKey() {

@@ -7,13 +7,13 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
-import android.text.InputType;
 import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.Spinner;
 import android.widget.TextView;
@@ -25,13 +25,19 @@ import java.util.Locale;
 
 public class SettingsActivity extends Activity {
 
+    private static final String OTHER_MODEL = "— موديل آخر (اكتبه) —";
+
     private Prefs prefs;
-    private EditText baseUrl, apiKey, model;
-    private TextView testResult, voiceWarning, accStatus;
-    private Spinner voiceSpinner;
+    private Spinner providerSpinner, modelSpinner, voiceSpinner;
+    private LinearLayout customUrlRow, manualModelRow;
+    private EditText customBaseUrl, apiKey, manualModel;
+    private TextView resolvedUrl, modelHint, testResult, voiceWarning, accStatus;
     private SeekBar speed;
     private CheckBox vision;
-    private Button btnMute, btnTest;
+    private Button btnMute, btnTest, btnFetchModels;
+
+    private final List<String> modelItems = new ArrayList<>();
+    private ArrayAdapter<String> modelAdapter;
 
     private TextToSpeech tts;
     private boolean ttsReady;
@@ -43,21 +49,43 @@ public class SettingsActivity extends Activity {
         setContentView(R.layout.activity_settings);
         prefs = new Prefs(this);
 
-        baseUrl = (EditText) findViewById(R.id.baseUrl);
-        apiKey = (EditText) findViewById(R.id.apiKey);
-        model = (EditText) findViewById(R.id.model);
-        testResult = (TextView) findViewById(R.id.testResult);
+        providerSpinner = (Spinner) findViewById(R.id.providerSpinner);
+        modelSpinner = (Spinner) findViewById(R.id.modelSpinner);
         voiceSpinner = (Spinner) findViewById(R.id.voiceSpinner);
+        customUrlRow = (LinearLayout) findViewById(R.id.customUrlRow);
+        manualModelRow = (LinearLayout) findViewById(R.id.manualModelRow);
+        customBaseUrl = (EditText) findViewById(R.id.customBaseUrl);
+        apiKey = (EditText) findViewById(R.id.apiKey);
+        manualModel = (EditText) findViewById(R.id.manualModel);
+        resolvedUrl = (TextView) findViewById(R.id.resolvedUrl);
+        modelHint = (TextView) findViewById(R.id.modelHint);
+        testResult = (TextView) findViewById(R.id.testResult);
         voiceWarning = (TextView) findViewById(R.id.voiceWarning);
+        accStatus = (TextView) findViewById(R.id.accStatus);
         speed = (SeekBar) findViewById(R.id.speed);
         vision = (CheckBox) findViewById(R.id.vision);
         btnMute = (Button) findViewById(R.id.btnMute);
         btnTest = (Button) findViewById(R.id.btnTest);
-        accStatus = (TextView) findViewById(R.id.accStatus);
+        btnFetchModels = (Button) findViewById(R.id.btnFetchModels);
 
-        baseUrl.setText(prefs.baseUrl());
+        // المزوّد
+        ArrayAdapter<String> pa = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, Providers.names());
+        pa.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        providerSpinner.setAdapter(pa);
+        providerSpinner.setSelection(Providers.indexOf(prefs.provider()));
+        providerSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                onProviderChanged(position, true);
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+
+        customBaseUrl.setText(prefs.customBaseUrl());
         apiKey.setText(prefs.apiKey());
-        model.setText(prefs.model());
         vision.setChecked(prefs.vision());
 
         float sp = prefs.speed();
@@ -66,7 +94,33 @@ public class SettingsActivity extends Activity {
         if (prog > 15) prog = 15;
         speed.setProgress(prog);
 
+        modelAdapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, modelItems);
+        modelAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        modelSpinner.setAdapter(modelAdapter);
+        modelSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                boolean other = position >= 0 && position < modelItems.size()
+                        && OTHER_MODEL.equals(modelItems.get(position));
+                manualModelRow.setVisibility(other ? View.VISIBLE : View.GONE);
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+
+        onProviderChanged(Providers.indexOf(prefs.provider()), false);
+        selectStoredModel(prefs.model());
+
         updateMuteLabel();
+
+        btnFetchModels.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                fetchModels();
+            }
+        });
 
         tts = new TextToSpeech(this, new TextToSpeech.OnInitListener() {
             @Override
@@ -84,9 +138,10 @@ public class SettingsActivity extends Activity {
         findViewById(R.id.btnSave).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                save();
-                Toast.makeText(SettingsActivity.this, "اتحفظ.", Toast.LENGTH_SHORT).show();
-                finish();
+                if (save()) {
+                    Toast.makeText(SettingsActivity.this, "اتحفظ.", Toast.LENGTH_SHORT).show();
+                    finish();
+                }
             }
         });
 
@@ -143,6 +198,111 @@ public class SettingsActivity extends Activity {
                         .show();
             }
         });
+    }
+
+    private void onProviderChanged(int position, boolean resetModel) {
+        if (position < 0 || position >= Providers.ALL.length) return;
+        Providers.P p = Providers.ALL[position];
+        customUrlRow.setVisibility(p.custom ? View.VISIBLE : View.GONE);
+        String base = p.custom
+                ? (customBaseUrl.getText().toString().trim().isEmpty()
+                ? "http://localhost:11434/v1" : customBaseUrl.getText().toString().trim())
+                : p.baseUrl;
+        resolvedUrl.setText(base + "/chat/completions");
+        fillFallbackModels(p);
+        if (resetModel) {
+            modelHint.setText("دوس «جيب الموديلات» بعد ما تحط المفتاح، أو اختار من القايمة.");
+            manualModelRow.setVisibility(View.GONE);
+        }
+    }
+
+    private void fillFallbackModels(Providers.P p) {
+        modelItems.clear();
+        if (p.fallback != null) {
+            for (String m : p.fallback) modelItems.add(m);
+        }
+        modelItems.add(OTHER_MODEL);
+        if (modelAdapter != null) modelAdapter.notifyDataSetChanged();
+    }
+
+    private void selectStoredModel(String model) {
+        if (model == null || model.isEmpty()) return;
+        int idx = modelItems.indexOf(model);
+        if (idx < 0) {
+            modelItems.add(0, model);
+            if (modelAdapter != null) modelAdapter.notifyDataSetChanged();
+            idx = 0;
+        }
+        modelSpinner.setSelection(idx);
+    }
+
+    private String selectedProviderId() {
+        int p = providerSpinner.getSelectedItemPosition();
+        if (p < 0 || p >= Providers.ALL.length) return "openai";
+        return Providers.ALL[p].id;
+    }
+
+    private String selectedModel() {
+        int p = modelSpinner.getSelectedItemPosition();
+        if (p < 0 || p >= modelItems.size()) return "";
+        String v = modelItems.get(p);
+        if (OTHER_MODEL.equals(v)) return manualModel.getText().toString().trim();
+        return v;
+    }
+
+    private void fetchModels() {
+        final String base = currentBaseUrl();
+        final String key = apiKey.getText().toString().trim();
+        if (key.isEmpty()) {
+            modelHint.setTextColor(0xFFF85149);
+            modelHint.setText("حط مفتاح الـAPI الأول.");
+            return;
+        }
+        modelHint.setTextColor(0xFF8B949E);
+        modelHint.setText("بجيب الموديلات…");
+        btnFetchModels.setEnabled(false);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final List<String> got = new ArrayList<>();
+                String errTmp = null;
+                try {
+                    got.addAll(OpenAiClient.listModels(base, key));
+                } catch (Exception e) {
+                    errTmp = e.getMessage() == null ? "فشل جلب الموديلات." : e.getMessage();
+                }
+                final String err = errTmp;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        btnFetchModels.setEnabled(true);
+                        if (err == null && !got.isEmpty()) {
+                            String keep = selectedModel();
+                            modelItems.clear();
+                            modelItems.addAll(got);
+                            modelItems.add(OTHER_MODEL);
+                            modelAdapter.notifyDataSetChanged();
+                            if (keep != null && !keep.isEmpty()) selectStoredModel(keep);
+                            modelHint.setTextColor(0xFF3FB950);
+                            modelHint.setText("جبت " + got.size() + " موديل من المزود.");
+                        } else {
+                            modelHint.setTextColor(0xFFF85149);
+                            modelHint.setText(err + " — القايمة الاحتياطية شغالة، اختار منها أو اكتب الموديل.");
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private String currentBaseUrl() {
+        int p = providerSpinner.getSelectedItemPosition();
+        Providers.P prov = (p >= 0 && p < Providers.ALL.length) ? Providers.ALL[p] : Providers.ALL[0];
+        if (prov.custom) {
+            String v = customBaseUrl.getText().toString().trim();
+            return v.isEmpty() ? "http://localhost:11434/v1" : v;
+        }
+        return prov.baseUrl;
     }
 
     private void updateMuteLabel() {
@@ -217,12 +377,17 @@ public class SettingsActivity extends Activity {
     }
 
     private void testConnection() {
-        final String url = baseUrl.getText().toString().trim();
+        final String url = currentBaseUrl();
         final String key = apiKey.getText().toString().trim();
-        final String mod = model.getText().toString().trim();
-        if (url.isEmpty() || key.isEmpty() || mod.isEmpty()) {
+        final String mod = selectedModel();
+        if (key.isEmpty()) {
             testResult.setTextColor(0xFFF85149);
-            testResult.setText("كمّل الرابط والمفتاح واسم الموديل الأول.");
+            testResult.setText("حط مفتاح الـAPI الأول.");
+            return;
+        }
+        if (mod == null || mod.isEmpty()) {
+            testResult.setTextColor(0xFFF85149);
+            testResult.setText("اختار موديل من القايمة.");
             return;
         }
         testResult.setTextColor(0xFF8B949E);
@@ -254,15 +419,23 @@ public class SettingsActivity extends Activity {
         }).start();
     }
 
-    private void save() {
-        prefs.setBaseUrl(baseUrl.getText().toString());
+    private boolean save() {
+        String model = selectedModel();
+        if (model == null || model.isEmpty()) {
+            Toast.makeText(this, "اختار موديل الأول.", Toast.LENGTH_LONG).show();
+            manualModelRow.setVisibility(View.VISIBLE);
+            return false;
+        }
+        prefs.setProvider(selectedProviderId());
+        prefs.setCustomBaseUrl(customBaseUrl.getText().toString());
         prefs.setApiKey(apiKey.getText().toString());
-        prefs.setModel(model.getText().toString());
+        prefs.setModel(model);
         prefs.setVoice(selectedVoice());
         prefs.setSpeed(0.5f + speed.getProgress() * 0.1f);
         prefs.setVision(vision.isChecked());
         Tts t = Tts.shared;
         if (t != null) t.applySettings(prefs.voice(), prefs.speed(), prefs.muted());
+        return true;
     }
 
     private void showAccessibilityGuide() {

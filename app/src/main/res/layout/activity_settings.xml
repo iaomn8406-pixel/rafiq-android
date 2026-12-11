@@ -14,7 +14,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="الموديل"
+            android:text="المزوّد والموديل"
             android:textSize="18sp"
             android:textStyle="bold"
             android:textColor="@color/accent" />
@@ -23,7 +23,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="أي مزود متوافق مع OpenAI. المفتاح بيتخزن على الجهاز بس."
+            android:text="اختار المزوّد، حط المفتاح، واختار الموديل. الرابط بيتظبط لوحده — مش محتاج تكتبه."
             android:textSize="12sp"
             android:textColor="@color/muted" />
 
@@ -31,18 +31,48 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:text="الرابط (base_url)"
+            android:text="المزوّد"
             android:textSize="13sp"
             android:textColor="@color/text" />
 
-        <EditText
-            android:id="@+id/baseUrl"
+        <Spinner
+            android:id="@+id/providerSpinner"
+            android:layout_width="match_parent"
+            android:layout_height="48dp" />
+
+        <LinearLayout
+            android:id="@+id/customUrlRow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="https://api.openai.com/v1"
-            android:textSize="14sp"
-            android:textColor="@color/text"
-            android:inputType="textUri"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="رابط المزود (base_url) — للمزوّد المخصص بس"
+                android:textSize="12sp"
+                android:textColor="@color/text" />
+
+            <EditText
+                android:id="@+id/customBaseUrl"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="http://192.168.1.10:11434/v1"
+                android:textSize="14sp"
+                android:textColor="@color/text"
+                android:inputType="textUri"
+                android:textDirection="ltr" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/resolvedUrl"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textSize="11sp"
+            android:textColor="@color/muted"
             android:textDirection="ltr" />
 
         <TextView
@@ -67,19 +97,69 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:text="اسم الموديل"
+            android:text="الموديل"
             android:textSize="13sp"
             android:textColor="@color/text" />
 
-        <EditText
-            android:id="@+id/model"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="gpt-4o-mini"
-            android:textSize="14sp"
-            android:textColor="@color/text"
-            android:inputType="text"
-            android:textDirection="ltr" />
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <Spinner
+                android:id="@+id/modelSpinner"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1" />
+
+            <Button
+                android:id="@+id/btnFetchModels"
+                android:layout_width="wrap_content"
+                android:layout_height="44dp"
+                android:layout_marginStart="8dp"
+                android:text="جيب الموديلات"
+                android:textSize="12sp"
+                android:minWidth="0dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:backgroundTint="@color/surface2"
+                android:textColor="@color/text" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/modelHint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textSize="11sp"
+            android:textColor="@color/muted" />
+
+        <LinearLayout
+            android:id="@+id/manualModelRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="اسم الموديل (لو مش في القايمة)"
+                android:textSize="12sp"
+                android:textColor="@color/text" />
+
+            <EditText
+                android:id="@+id/manualModel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="model-name"
+                android:textSize="14sp"
+                android:textColor="@color/text"
+                android:inputType="text"
+                android:textDirection="ltr" />
+        </LinearLayout>
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -269,7 +349,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="رفيق 0.1.0 — نسخة أندرويد. المفتاح والمحادثة بيتخزنوا على الجهاز بس (SharedPreferences خاصة بالتطبيق)."
+            android:text="رفيق 0.1.1 — نسخة أندرويد. المفتاح والمحادثة بيتخزنوا على الجهاز بس (SharedPreferences خاصة بالتطبيق)."
             android:textSize="11sp"
             android:textColor="@color/muted" />
     </LinearLayout>

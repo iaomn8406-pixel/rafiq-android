@@ -15,6 +15,8 @@ OUT="$ROOT/dist"
 KS="${RAFIQ_KEYSTORE:-}"
 KSPASS="${RAFIQ_KS_PASS:-}"
 KS_ALIAS="${RAFIQ_KS_ALIAS:-rafiq}"
+VERSION_NAME="${VERSION_NAME:-0.1.1}"
+VERSION_CODE="${VERSION_CODE:-2}"
 
 # --- JDK (محتاجين javac و keytool)
 if [ -z "${JAVA_HOME:-}" ] || [ ! -x "${JAVA_HOME}/bin/javac" ]; then
@@ -67,8 +69,8 @@ echo "== aapt2 link"
   --java "$BUILD/gen" \
   --min-sdk-version 26 \
   --target-sdk-version 34 \
-  --version-code 1 \
-  --version-name 0.1.0 \
+  --version-code "$VERSION_CODE" \
+  --version-name "$VERSION_NAME" \
   --auto-add-overlay
 
 echo "== javac"
@@ -92,16 +94,16 @@ if [ -n "$KS" ] && [ -f "$KS" ] && [ -n "$KSPASS" ]; then
   echo "== sign with $KS"
   "$BT/apksigner" sign --ks "$KS" --ks-key-alias "$KS_ALIAS" \
     --ks-pass "pass:$KSPASS" --key-pass "pass:$KSPASS" \
-    --out "$OUT/rafiq-0.1.0.apk" "$BUILD/aligned.apk"
+    --out "$OUT/rafiq-$VERSION_NAME.apk" "$BUILD/aligned.apk"
   echo "== verify"
-  "$BT/apksigner" verify --print-certs "$OUT/rafiq-0.1.0.apk" | head -3
-  echo "تم: $OUT/rafiq-0.1.0.apk"
+  "$BT/apksigner" verify --print-certs "$OUT/rafiq-$VERSION_NAME.apk" | head -3
+  echo "تم: $OUT/rafiq-$VERSION_NAME.apk"
 else
   echo "== مفيش مفتاح توقيع (RAFIQ_KEYSTORE / RAFIQ_KS_PASS) — بناء غير موقّع"
-  cp "$BUILD/aligned.apk" "$OUT/rafiq-0.1.0-unsigned.apk"
+  cp "$BUILD/aligned.apk" "$OUT/rafiq-$VERSION_NAME-unsigned.apk"
   echo "ملاحظة: الـAPK ده مش هيتثبت على الموبايل غير بعد ما توقّعه:"
-  echo "  apksigner sign --ks <your.jks> --ks-key-alias rafiq --out dist/rafiq-0.1.0.apk dist/rafiq-0.1.0-unsigned.apk"
-  echo "تم: $OUT/rafiq-0.1.0-unsigned.apk"
+  echo "  apksigner sign --ks <your.jks> --ks-key-alias rafiq --out dist/rafiq-$VERSION_NAME.apk dist/rafiq-$VERSION_NAME-unsigned.apk"
+  echo "تم: $OUT/rafiq-$VERSION_NAME-unsigned.apk"
 fi
 
 ls -la "$OUT"

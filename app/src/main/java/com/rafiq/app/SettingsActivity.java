@@ -274,6 +274,13 @@ public class SettingsActivity extends Activity {
                         .show();
             }
         });
+
+        findViewById(R.id.btnDiag).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showDiag();
+            }
+        });
     }
 
     private void onProviderChanged(int position, boolean resetModel) {
@@ -379,6 +386,32 @@ public class SettingsActivity extends Activity {
             return v.isEmpty() ? "http://localhost:11434/v1" : v;
         }
         return prov.baseUrl;
+    }
+
+    private void showDiag() {
+        final String dump = Diag.dump(this);
+        new AlertDialog.Builder(this)
+                .setTitle("سجل التشخيص")
+                .setMessage(dump)
+                .setPositiveButton("انسخ", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        android.content.ClipboardManager cm =
+                                (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                        if (cm != null) {
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("rafiq-diag", dump));
+                            Toast.makeText(SettingsActivity.this, "اتنسخ — ابعته لمحمد.", Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                })
+                .setNeutralButton("امسح السجل", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        Diag.clear(SettingsActivity.this);
+                    }
+                })
+                .setNegativeButton("تمام", null)
+                .show();
     }
 
     private void updateMuteLabel() {

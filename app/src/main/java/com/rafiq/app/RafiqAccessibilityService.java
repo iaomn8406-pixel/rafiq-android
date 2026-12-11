@@ -189,6 +189,59 @@ public class RafiqAccessibilityService extends AccessibilityService {
         return t;
     }
 
+    /** رقم خانة البحث على الشاشة (أو -1). */
+    public int findSearchFieldIndex() {
+        if (snapshot.isEmpty()) describeScreen();
+        int best = -1;
+        int bestScore = -1;
+        for (NodeRef r : snapshot) {
+            if (!r.editable) continue;
+            int score = 1;
+            String id = r.viewId == null ? "" : r.viewId.toLowerCase(Locale.ROOT);
+            String hint = norm(r.text);
+            if (id.contains("search") || id.contains("query")) score += 5;
+            if (hint.contains("بحث") || hint.contains("ابحث") || hint.contains("search")) score += 5;
+            if (r.bounds != null && r.bounds.top < 500) score += 1;
+            if (score > bestScore) {
+                bestScore = score;
+                best = r.index;
+            }
+        }
+        return best;
+    }
+
+    public int boundsTopOf(int index) {
+        if (index < 0 || index >= snapshot.size()) return 0;
+        NodeRef r = snapshot.get(index);
+        return r.bounds == null ? 0 : r.bounds.top;
+    }
+
+    /** العناصر القابلة للضغط اللي ليها نص، وتحت حد معين (نتايج البحث). */
+    public List<String[]> clickableTexts(int minY) {
+        List<String[]> out = new ArrayList<>();
+        for (NodeRef r : snapshot) {
+            if (!r.clickable || r.editable) continue;
+            String t = r.text == null ? "" : r.text.trim();
+            if (t.isEmpty() && r.desc != null) t = r.desc.trim();
+            if (t.isEmpty() || t.length() > 90) continue;
+            if (r.bounds != null && r.bounds.top < minY) continue;
+            out.add(new String[]{String.valueOf(r.index), t});
+        }
+        return out;
+    }
+
+    /** يكتب في عنصر معين بعد ما يديله فوكس. */
+    public String setTextOn(int index, String text) {
+        if (index < 0 || index >= snapshot.size()) return "مفيش عنصر بالرقم " + index + ".";
+        NodeRef r = snapshot.get(index);
+        if (r == null || r.node == null) return "العنصر مش متاح.";
+        r.node.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+        Bundle args = new Bundle();
+        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
+        if (r.node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return "اتكتب: " + text;
+        return typeText(text);
+    }
+
     public String clickText(String query) {
         if (snapshot.isEmpty()) describeScreen();
         String q = norm(query);

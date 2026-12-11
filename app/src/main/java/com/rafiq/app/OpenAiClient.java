@@ -17,6 +17,11 @@ public class OpenAiClient {
 
     private static volatile HttpURLConnection current;
 
+    /** لتشخيص آخر طلب: كود الحالة، مقتطف من الرد، والمدة. */
+    public static volatile int lastStatus = -1;
+    public static volatile String lastSnippet = "";
+    public static volatile long lastMs = 0;
+
     public static class Reply {
         public JSONObject message;
         public String content = "";
@@ -63,6 +68,7 @@ public class OpenAiClient {
             throw new IOException("الرابط غلط: " + url);
         }
         current = c;
+        long t0 = System.currentTimeMillis();
         try {
             c.setRequestMethod("POST");
             c.setConnectTimeout(12000);
@@ -80,6 +86,8 @@ public class OpenAiClient {
 
             int code = c.getResponseCode();
             String text = readAll(code >= 400 ? c.getErrorStream() : c.getInputStream());
+            lastStatus = code;
+            lastSnippet = text == null ? "" : text;
             if (code >= 400) throw new IOException(errorFor(code, text));
             if (text == null || text.trim().isEmpty()) throw new IOException("رد فاضي من السيرفر.");
 
@@ -101,6 +109,7 @@ public class OpenAiClient {
             throw new IOException("الرد مش JSON صالح: " + e.getMessage());
         } finally {
             current = null;
+            lastMs = System.currentTimeMillis() - t0;
             try {
                 c.disconnect();
             } catch (Exception ignored) {
@@ -141,6 +150,8 @@ public class OpenAiClient {
             c.setRequestProperty("Accept", "application/json");
             int code = c.getResponseCode();
             String text = readAll(code >= 400 ? c.getErrorStream() : c.getInputStream());
+            lastStatus = code;
+            lastSnippet = text == null ? "" : text;
             if (code >= 400) throw new IOException(errorFor(code, text));
             JSONObject json = new JSONObject(text);
             JSONArray data = json.optJSONArray("data");

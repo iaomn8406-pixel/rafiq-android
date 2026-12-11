@@ -444,11 +444,21 @@
             android:backgroundTint="@color/surface2"
             android:textColor="@color/text" />
 
+        <Button
+            android:id="@+id/btnDiag"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="8dp"
+            android:text="سجل التشخيص (آخر 20 طلب)"
+            android:textSize="13sp"
+            android:backgroundTint="@color/surface2"
+            android:textColor="@color/text" />
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="رفيق 0.4.0 — نسخة أندرويد. المفتاح والمحادثة بيتخزنوا على الجهاز بس (SharedPreferences خاصة بالتطبيق)."
+            android:text="رفيق 0.5.0 — نسخة أندرويد. المفتاح والمحادثة بيتخزنوا على الجهاز بس (SharedPreferences خاصة بالتطبيق)."
             android:textSize="11sp"
             android:textColor="@color/muted" />
     </LinearLayout>

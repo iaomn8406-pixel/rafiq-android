@@ -153,6 +153,19 @@ public class SmokeTest {
         check(com.rafiq.app.Tools.compactSpec().contains("open_app") && com.rafiq.app.Tools.compactSpec().length() > 200,
                 "وصف الأدوات المختصر (لمسار خطة JSON) اتولد");
 
+        // روتين البحث: صياغات ومطابقة
+        java.util.List<String> vars = com.rafiq.app.Tools.variants("مسلسل الهروب الكبير");
+        check(vars.size() >= 2 && vars.get(0).equals("مسلسل الهروب الكبير"), "صياغات البحث: " + vars);
+        check(vars.contains("مسلسل الهروب"), "الصياغة المختصرة (أول كلمتين) موجودة");
+        check(com.rafiq.app.Tools.score("واتساب", "واتساب") == 100, "تطابق تام = 100");
+        check(com.rafiq.app.Tools.score("الهروب", "مسلسل الهروب الكبير") > 0, "تطابق جزئي > 0");
+        check(com.rafiq.app.Tools.score("فيلم", "اغنية جديدة") == 0, "مفيش تطابق = 0 (مفيش دوس عشوائي)");
+
+        // تصنيف نتيجة الأداة
+        check(!com.rafiq.app.Agent.looksFailure("فتحت واتساب (com.whatsapp)"), "نتيجة ناجحة مش فشل");
+        check(com.rafiq.app.Agent.looksFailure("خطأ في click: NPE"), "الخطأ بيتصنف فشل");
+        check(com.rafiq.app.Agent.looksFailure("مش لاقي \"كذا\" بعد 3 محاولات"), "فشل البحث بيتصنف فشل");
+
         server.stop(0);
         System.out.println(fails == 0 ? "== ALL PASS" : ("== FAILS: " + fails));
         if (fails > 0) System.exit(1);

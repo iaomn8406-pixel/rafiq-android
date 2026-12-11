@@ -36,6 +36,8 @@ public class Agent {
     private volatile boolean cancelled;
 
     private Prefs prefs;
+    private Activity act;
+    private final java.util.List<String[]> done = new java.util.ArrayList<>();
     private Tools tools;
     private Tts tts;
     private Listener l;
@@ -53,6 +55,8 @@ public class Agent {
     }
 
     public void start(Activity act, Prefs prefs, Tts tts, Tools tools, String userText, final Listener l) {
+        this.act = act;
+        done.clear();
         this.prefs = prefs;
         this.tools = tools;
         this.tts = tts;
@@ -87,6 +91,7 @@ public class Agent {
                 + "1) نفّذ بالأدوات. متقولش إنك عملت حاجة إلا لو نتيجة الأداة قالت كده.\n"
                 + "2) لو الطلب فيه أكتر من خطوة: نفّذهم كلهم بالترتيب قبل ما ترد. ولو أدوات مش محتاجة نتايج بعض، ناديهم مع بعض في نفس الرد.\n"
                 + "3) الشاشة بتتقرا بـread_screen (عناصر بأرقام). اقرا قبل ما تدوس أو تكتب، واقرا تاني بعد كل خطوة مهمة.\n"
+                + "3-ب) لو مش متأكد من اسم حاجة (فيلم، صفحة، حساب، تطبيق جوه تطبيق): استخدم find_and_open بكلمة مفتاحية بدل type_text+click. متدوسش على أي حاجة عشوائيًا.\n"
                 + "4) لو الطلب ناقص أو فيه احتمالين، اسأل سؤال واحد بس.\n"
                 + "5) لو أداة رجعت خطأ: قول السبب ببساطة واقترح بديل، ومتكررش نفس المحاولة.\n"
                 + "6) الحاجات الخطيرة (إزالة تطبيق، كتابة في خانة سرية) بتظهر نافذة تأكيد — استنى نتيجتها.\n"
@@ -127,8 +132,10 @@ public class Agent {
             OpenAiClient.Reply r;
             try {
                 r = callModel();
+                diag(null, r);
             } catch (Exception e) {
                 String msg = e.getMessage() == null ? "فشل الاتصال بالموديل." : e.getMessage();
+                diag(msg, null);
                 if (!planMode && OpenAiClient.looksLikeToolRejection(msg)) {
                     switchToPlanMode(msg);
                     continue;
@@ -202,8 +209,22 @@ public class Agent {
             return;
         }
         if (finalText == null || finalText.trim().isEmpty()) {
-            l.onError(lastError != null ? lastError : "الموديل مارجّعش رد. جرّب تاني أو غيّر الموديل من الإعدادات.");
-            return;
+            if (!done.isEmpty()) {
+                // التنفيذ نجح — نبني التأكيد من نتايج الأدوات نفسها، من غير أي رسالة خطأ
+                StringBuilder sb = new StringBuilder("تم:\n");
+                for (String[] d : done) {
+                    String line = d[1] == null ? "" : d[1].split("\n")[0].trim();
+                    if (line.length() > 90) line = line.substring(0, 90) + "…";
+                    sb.append("✓ ").append(line).append('\n');
+                }
+                finalText = sb.toString().trim();
+                if (lastError != null && act != null) {
+                    MovementLog.add(act, "خطأ موديل بعد تنفيذ ناجح: " + lastError);
+                }
+            } else {
+                l.onError(lastError != null ? lastError : "الموديل مارجّعش رد. جرّب تاني أو غيّر الموديل من الإعدادات.");
+                return;
+            }
         }
 
         String out = strip(finalText).trim();
@@ -248,6 +269,7 @@ public class Agent {
                     + (expectedSteps > 1 ? " من " + expectedSteps : ""));
             String result = tools.run(name, args);
             l.onTool(name, result);
+            if (!looksFailure(result)) done.add(new String[]{name, result});
             res.append("- ").append(name).append(": ").append(trim(result, 500)).append('\n');
         }
         try {
@@ -294,6 +316,7 @@ public class Agent {
                 + (expectedSteps > 1 ? " من " + expectedSteps : ""));
         String result = tools.run(name, args);
         l.onTool(name, result);
+        if (!looksFailure(result)) done.add(new String[]{name, result});
         try {
             JSONObject tm = new JSONObject();
             tm.put("role", "tool");
@@ -308,6 +331,33 @@ public class Agent {
     }
 
     // --------------------------------------------------------------- helpers
+
+    /** نتيجة الأداة دي فشل؟ (علشان مانقولش «تم» على حاجة مانفعتش) */
+    public static boolean looksFailure(String r) {
+        if (r == null || r.trim().isEmpty()) return true;
+        String s = r.trim();
+        String[] bad = {"خطأ", "مش قادر", "مش لاقي", "مفيش", "المستخدم رفض", "ميزة",
+                "التصوير فشل", "أداة غير معروفة", "محتاج", "مقفولة", "اتلغى"};
+        for (String b : bad) {
+            if (s.startsWith(b)) return true;
+        }
+        return false;
+    }
+
+    /** تسجيل طلب في سجل التشخيص. */
+    private void diag(String error, OpenAiClient.Reply r) {
+        if (act == null) return;
+        String snippet;
+        if (r == null) {
+            snippet = OpenAiClient.lastSnippet;
+        } else if (r.toolCalls != null && r.toolCalls.length() > 0) {
+            snippet = "tool_calls=" + r.toolCalls.length()
+                    + (r.content == null || r.content.isEmpty() ? "" : " | " + r.content);
+        } else {
+            snippet = r.content == null ? "" : r.content;
+        }
+        Diag.record(act, prefs.model(), OpenAiClient.lastStatus, error, snippet, OpenAiClient.lastMs);
+    }
 
     private static void put(JSONArray arr, String role, String content) throws JSONException {
         JSONObject o = new JSONObject();

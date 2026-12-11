@@ -198,6 +198,11 @@ public class Tools {
                             .put("limit", p("integer", "عدد الإشعارات (1-30، الافتراضي 10)"))
                             .put("app", p("string", "فلترة باسم تطبيق أو جزء منه (اختياري)")),
                     null));
+            arr.put(tool("find_and_open", "يدور على حاجة جوّه التطبيق ويفتحها: يكتب الكلمة في خانة البحث، يقرا النتايج، ويفتح أقرب واحد. استخدمه بدل type_text+click لما الاسم مش متأكد منه.",
+                    new JSONObject()
+                            .put("query", p("string", "الكلمة المفتاحية اللي هتتكتب في البحث"))
+                            .put("what", p("string", "الحاجة المطلوبة بكلام المستخدم (اختياري)")),
+                    new String[]{"query"}));
         } catch (JSONException e) {
             return new JSONArray();
         }
@@ -230,6 +235,7 @@ public class Tools {
             if ("uninstall_app".equals(name)) return uninstall(a.optString("app", ""));
             if ("open_settings".equals(name)) return openSettings(a.optString("screen", ""), a.optString("package", ""));
             if ("read_notifications".equals(name)) return readNotifications(a);
+            if ("find_and_open".equals(name)) return findAndOpen(a);
             return "أداة غير معروفة: " + name;
         } catch (Throwable t) {
             return "خطأ في " + name + ": " + t.getClass().getSimpleName()
@@ -435,6 +441,108 @@ public class Tools {
         } catch (Exception e) {
             return pkg == null ? "" : pkg;
         }
+    }
+
+    /**
+     * روتين «دوّر وافتح»: خانة بحث → كتابة → نتايج → أقرب عنصر.
+     * ممنوع يدوس على حاجة من غير تطابق.
+     */
+    private String findAndOpen(JSONObject a) {
+        RafiqAccessibilityService s = acc();
+        if (s == null) return noAcc();
+        if (!prefs.actOnBehalf()) return gateMsg();
+        String query = a.optString("query", "").trim();
+        if (query.isEmpty()) return "محتاج كلمة بحث.";
+
+        s.describeScreen();
+        int field = s.findSearchFieldIndex();
+        if (field < 0) return "مفيش خانة بحث على الشاشة. اقرا الشاشة، أو اطلب من المستخدم يفتح شاشة البحث.";
+        int fieldTop = s.boundsTopOf(field);
+
+        List<String> tries = variants(query);
+        List<String[]> lastCands = new ArrayList<>();
+
+        for (int i = 0; i < tries.size(); i++) {
+            String q = tries.get(i);
+            s.clickIndex(field);
+            s.setTextOn(field, q);
+            s.submit();
+            try {
+                Thread.sleep(900 + 500L * i);
+            } catch (InterruptedException e) {
+                return "اتلغى البحث.";
+            }
+            s.describeScreen();
+            List<String[]> cands = s.clickableTexts(fieldTop);
+            lastCands = cands;
+            int bestIdx = -1;
+            int bestScore = 0;
+            String bestText = "";
+            for (String[] c : cands) {
+                int sc = score(q, c[1]);
+                if (sc > bestScore) {
+                    bestScore = sc;
+                    bestIdx = Integer.parseInt(c[0]);
+                    bestText = c[1];
+                }
+            }
+            if (bestScore > 0 && bestIdx >= 0) {
+                String r = s.clickIndex(bestIdx);
+                MovementLog.add(act, "بحث: " + q + " → " + bestText);
+                return "فتحت «" + bestText + "» (نتيجة البحث عن \"" + q + "\"). " + r;
+            }
+            MovementLog.add(act, "بحث بدون نتيجة: " + q);
+        }
+
+        StringBuilder sb = new StringBuilder("مش لاقي \"" + query + "\" بعد " + tries.size() + " محاولات بحث. ");
+        if (!lastCands.isEmpty()) {
+            sb.append("أقرب اللي موجود على الشاشة: ");
+            int n = 0;
+            for (String[] c : lastCands) {
+                if (n++ >= 5) break;
+                sb.append(c[1]).append("، ");
+            }
+            sb.append("\nمدوستش على حاجة. اسأل المستخدم يختار.");
+        } else {
+            sb.append("ومفيش نتايج ظاهرة على الشاشة.");
+        }
+        return sb.toString();
+    }
+
+    /** صياغات بديلة للبحث (زي ما هو، أول كلمتين، ومن غير «ال»). */
+    public static List<String> variants(String query) {
+        List<String> out = new ArrayList<>();
+        String q = query == null ? "" : query.trim();
+        if (q.isEmpty()) return out;
+        out.add(q);
+        String[] parts = q.split("\\s+");
+        if (parts.length > 2) {
+            String two = parts[0] + " " + parts[1];
+            if (!out.contains(two)) out.add(two);
+        }
+        StringBuilder noAl = new StringBuilder();
+        for (String p : parts) {
+            String w = p.startsWith("ال") && p.length() > 3 ? p.substring(2) : p;
+            if (noAl.length() > 0) noAl.append(' ');
+            noAl.append(w);
+        }
+        if (!out.contains(noAl.toString())) out.add(noAl.toString());
+        return out;
+    }
+
+    /** تطابق نص نتيجة البحث مع الكلمة. */
+    public static int score(String query, String candidate) {
+        String c = norm(candidate);
+        String q = norm(query);
+        if (c.isEmpty() || q.isEmpty()) return 0;
+        if (c.equals(q)) return 100;
+        int sc = 0;
+        if (c.startsWith(q)) sc += 10;
+        for (String w : q.split("\\s+")) {
+            if (w.length() < 2) continue;
+            if (c.contains(w)) sc += 5;
+        }
+        return sc;
     }
 
     private String readNotifications(JSONObject a) {

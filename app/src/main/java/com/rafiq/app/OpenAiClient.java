@@ -65,8 +65,8 @@ public class OpenAiClient {
         current = c;
         try {
             c.setRequestMethod("POST");
-            c.setConnectTimeout(20000);
-            c.setReadTimeout(120000);
+            c.setConnectTimeout(12000);
+            c.setReadTimeout(60000);
             c.setDoOutput(true);
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             c.setRequestProperty("Authorization", "Bearer " + key);
@@ -179,13 +179,52 @@ public class OpenAiClient {
     }
 
     private static String errorFor(int code, String body) {
-        String snippet = body == null ? "" : body.trim();
-        if (snippet.length() > 400) snippet = snippet.substring(0, 400);
-        if (code == 401) return "المفتاح مرفوض (401). اتأكد من مفتاح الـAPI.";
-        if (code == 403) return "ممنوع (403). المفتاح مش عنده صلاحية على الموديل ده.";
-        if (code == 404) return "مش لاقي المسار أو الموديل (404). راجع base_url واسم الموديل.\n" + snippet;
-        if (code == 429) return "حد الاستخدام أو الرصيد خلص (429). استنى شوية أو راجع حسابك.\n" + snippet;
-        if (code >= 500) return "السيرفر عنده مشكلة (" + code + "). جرب تاني بعد شوية.";
-        return "خطأ " + code + ": " + snippet;
+        String detail = detailOf(body);
+        String hint;
+        if (code == 401) hint = "المفتاح مرفوض (401).";
+        else if (code == 403) hint = "ممنوع (403) — المفتاح مش عنده صلاحية على الموديل ده.";
+        else if (code == 404) hint = "مش لاقي المسار أو الموديل (404).";
+        else if (code == 429) hint = "حد الاستخدام أو الرصيد (429).";
+        else if (code >= 500) hint = "السيرفر عنده مشكلة (";
+        else if (code == 400) hint = "المزود رفض الطلب (400).";
+        else hint = "خطأ ";
+        if (code >= 500) return hint + code + "). جرب تاني." + (detail.isEmpty() ? "" : " | " + detail);
+        if (code == 401 || code == 403 || code == 404 || code == 429) {
+            return hint + (detail.isEmpty() ? "" : " | " + detail);
+        }
+        return hint + " " + code + (detail.isEmpty() ? "" : " | " + detail);
+    }
+
+    /** يطلع رسالة/كود الخطأ من جسم رد المزود. */
+    private static String detailOf(String body) {
+        if (body == null) return "";
+        try {
+            JSONObject j = new JSONObject(body.trim());
+            JSONObject e = j.optJSONObject("error");
+            if (e == null) {
+                String m = j.optString("message", "");
+                return m.length() > 300 ? m.substring(0, 300) : m;
+            }
+            StringBuilder sb = new StringBuilder();
+            String m = e.optString("message", "");
+            if (!m.isEmpty()) sb.append(m.length() > 300 ? m.substring(0, 300) : m);
+            String type = e.optString("type", "");
+            String ec = e.optString("code", "");
+            if (!type.isEmpty()) sb.append(" [type=").append(type).append(']');
+            if (!ec.isEmpty()) sb.append(" [code=").append(ec).append(']');
+            return sb.toString();
+        } catch (Exception ignored) {
+        }
+        String s = body.trim().replace('\n', ' ');
+        return s.length() > 300 ? s.substring(0, 300) : s;
+    }
+
+    /** المزود بيرفض tool calling؟ */
+    public static boolean looksLikeToolRejection(String message) {
+        if (message == null) return false;
+        String m = message.toLowerCase(java.util.Locale.ROOT);
+        return (m.contains("400") || m.contains("422") || m.contains("404"))
+                && (m.contains("tool") || m.contains("function") || m.contains("unsupported")
+                || m.contains("not support") || m.contains("invalid"));
     }
 }

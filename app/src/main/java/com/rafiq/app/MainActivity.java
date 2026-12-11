@@ -418,6 +418,16 @@ public class MainActivity extends Activity implements Tools.Confirmer {
             }
 
             @Override
+            public void onProgress(final String text) {
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        status.setText(text);
+                    }
+                });
+            }
+
+            @Override
             public void onError(final String message) {
                 ui.post(new Runnable() {
                     @Override
@@ -436,6 +446,7 @@ public class MainActivity extends Activity implements Tools.Confirmer {
                     public void run() {
                         btnSend.setVisibility(busy ? View.GONE : View.VISIBLE);
                         btnStop.setVisibility(busy ? View.VISIBLE : View.GONE);
+                        if (!busy) updateStatus();
                     }
                 });
             }

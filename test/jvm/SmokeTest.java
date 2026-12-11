@@ -142,6 +142,17 @@ public class SmokeTest {
         check(provs.length >= 9 && ids.size() == provs.length, "المزودون: " + provs.length + " مزود بأسماء فريدة");
         check(provOk, "كل مزود ليه رابط جاهز وقايمة احتياطية (والمخصص رابط فاضي)");
 
+        // تقدير عدد الخطوات
+        check(com.rafiq.app.PlanSplit.count("افتح الواتساب") == 1, "خطوة واحدة: افتح الواتساب");
+        check(com.rafiq.app.PlanSplit.count("اقرا الشاشة") == 1, "خطوة واحدة: اقرا الشاشة");
+        check(com.rafiq.app.PlanSplit.count("ظبط مؤقت 10 دقايق") == 1, "خطوة واحدة: ظبط مؤقت");
+        check(com.rafiq.app.PlanSplit.count("افتح الواتساب وفي شات كذا ابعت رقم كذا") >= 2,
+                "متعدد: افتح + ابعت = " + com.rafiq.app.PlanSplit.count("افتح الواتساب وفي شات كذا ابعت رقم كذا"));
+        check(com.rafiq.app.PlanSplit.count("افتح يوتيوب بعدين ابحث عن اغاني") >= 2,
+                "متعدد: بعدين = " + com.rafiq.app.PlanSplit.count("افتح يوتيوب بعدين ابحث عن اغاني"));
+        check(com.rafiq.app.Tools.compactSpec().contains("open_app") && com.rafiq.app.Tools.compactSpec().length() > 200,
+                "وصف الأدوات المختصر (لمسار خطة JSON) اتولد");
+
         server.stop(0);
         System.out.println(fails == 0 ? "== ALL PASS" : ("== FAILS: " + fails));
         if (fails > 0) System.exit(1);

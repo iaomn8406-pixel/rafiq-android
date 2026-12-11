@@ -79,6 +79,66 @@ public class Tools {
         return t;
     }
 
+    private static JSONArray CACHE;
+
+    /** مخطط الأدوات بيتجهز مرة واحدة. */
+    public static JSONArray schemaCached() {
+        if (CACHE == null) CACHE = schema();
+        return CACHE;
+    }
+
+    /** اسم الأداة بالعربي للعرض في شريط الحالة. */
+    public static String labelAr(String tool) {
+        if (tool == null) return "خطوة";
+        switch (tool) {
+            case "open_app": return "فتح تطبيق";
+            case "list_apps": return "عرض التطبيقات";
+            case "open_url": return "فتح لينك";
+            case "read_screen": return "قراءة الشاشة";
+            case "click": return "ضغط";
+            case "type_text": return "كتابة";
+            case "press_key": return "زرار نظام";
+            case "scroll": return "سكرول";
+            case "screenshot": return "تصوير الشاشة";
+            case "clipboard_get": return "قراءة الكليبورد";
+            case "clipboard_set": return "نسخ للكليبورد";
+            case "speak": return "نطق";
+            case "device_info": return "معلومات الجهاز";
+            case "set_timer": return "ظبط مؤقت";
+            case "list_timers": return "المؤقتات";
+            case "cancel_timer": return "إلغاء مؤقت";
+            case "uninstall_app": return "إزالة تطبيق";
+            case "open_settings": return "فتح إعدادات";
+            default: return tool;
+        }
+    }
+
+    /** وصف مختصر للأدوات — للمسار الاحتياطي (خطة JSON). */
+    public static String compactSpec() {
+        StringBuilder sb = new StringBuilder();
+        JSONArray arr = schemaCached();
+        for (int i = 0; i < arr.length(); i++) {
+            try {
+                JSONObject fn = arr.getJSONObject(i).getJSONObject("function");
+                String name = fn.getString("name");
+                StringBuilder args = new StringBuilder();
+                JSONObject props = fn.getJSONObject("parameters").optJSONObject("properties");
+                if (props != null) {
+                    java.util.Iterator<String> it = props.keys();
+                    while (it.hasNext()) {
+                        String k = it.next();
+                        if (args.length() > 0) args.append(",");
+                        args.append(k);
+                    }
+                }
+                sb.append("- ").append(name).append('(').append(args).append("): ")
+                        .append(fn.optString("description", "")).append('\n');
+            } catch (Exception ignored) {
+            }
+        }
+        return sb.toString();
+    }
+
     public static JSONArray schema() {
         JSONArray arr = new JSONArray();
         try {

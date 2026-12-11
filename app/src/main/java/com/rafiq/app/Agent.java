@@ -14,7 +14,7 @@ import java.io.FileInputStream;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** حلقة الوكيل: موديل ← أدوات ← رد. */
+/** حلقة الوكيل: موديل ← أدوات ← رد، مع إعادة محاولة وخطة JSON احتياطية. */
 public class Agent {
 
     public interface Listener {
@@ -22,47 +22,53 @@ public class Agent {
 
         void onTool(String name, String result);
 
+        void onProgress(String text);
+
         void onError(String message);
 
         void onBusy(boolean busy);
     }
 
-    private static final int MAX_ROUNDS = 8;
+    private static final int MAX_ROUNDS = 12;
+    private static final int MAX_EMPTY_RETRIES = 2;
     private static final int MAX_HISTORY = 20;
 
     private volatile boolean cancelled;
+
+    private Prefs prefs;
+    private Tools tools;
+    private Tts tts;
+    private Listener l;
+
+    private JSONArray messages;
+    private String userText = "";
+    private int toolSteps;
+    private int expectedSteps = 1;
+    private int nudges;
+    private boolean planMode;
 
     public void cancel() {
         cancelled = true;
         OpenAiClient.cancelCurrent();
     }
 
-    private String systemPrompt(Prefs prefs) {
-        boolean acc = RafiqAccessibilityService.INSTANCE != null;
-        return "انت \"رفيق\"، مساعد شخصي شغال جوّه موبايل أندرويد المستخدم.\n"
-                + "بتتكلم مصري بسيط وقصير جدًا، من غير ماركداون ولا رموز ولا نجوم (الكلام بيتقرا بصوت).\n"
-                + "\nقواعدك:\n"
-                + "1) نفّذ فعلًا بالأدوات. متقولش إنك عملت حاجة إلا لو نتيجة الأداة قالت كده.\n"
-                + "2) قبل أي خطوة كبيرة (أكتر من حركتين على الشاشة) قول في سطر واحد إيه اللي هتعمله.\n"
-                + "3) لو الطلب فيه أكتر من احتمال، اسأل سؤال واحد بس.\n"
-                + "4) الشاشة بتتقرا بأداة read_screen، والعناصر بتيجي بأرقام. اقرا الشاشة قبل أي ضغط أو كتابة، وبعد كل خطوة اقراها تاني لو محتاج تتأكد.\n"
-                + "5) لو الأداة رجعت خطأ، قول الخطأ ببساطة واقترح بديل. متلفش وتعيد نفس المحاولة أكتر من مرة.\n"
-                + "6) مفيش عندك روت، ومش بتقدر تفتح شاشة القفل ولا تقرا كلمات السر، ومش بتنفذ أوامر شل.\n"
-                + "7) الحاجات الخطيرة (زي إزالة تطبيق أو الكتابة في خانة سرية) بتظهر للمستخدم نافذة تأكيد، استنى نتيجتها.\n"
-                + "\nحالة الجهاز: أندرويد " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")، "
-                + "خدمة الوصول " + (acc ? "مفعّلة" : "مقفولة") + ".\n"
-                + (acc ? "" : "لو الأداة محتاجة خدمة الوصول، قول للمستخدم يفعّلها من الإعدادات جوّه رفيق.\n")
-                + "الرد المثالي سطر أو سطرين: إيه اللي عملته، أو سؤال واحد.";
-    }
+    public void start(Activity act, Prefs prefs, Tts tts, Tools tools, String userText, final Listener l) {
+        this.prefs = prefs;
+        this.tools = tools;
+        this.tts = tts;
+        this.l = l;
+        this.userText = userText;
+        this.toolSteps = 0;
+        this.nudges = 0;
+        this.planMode = false;
+        this.expectedSteps = PlanSplit.count(userText);
+        this.cancelled = false;
 
-    public void start(final Activity act, final Prefs prefs, final Tts tts, final Tools tools,
-                      final String userText, final Listener l) {
-        cancelled = false;
         Thread t = new Thread(new Runnable() {
             @Override
             public void run() {
                 try {
-                    loop(act, prefs, tts, tools, userText, l);
+                    loop();
                 } catch (Throwable e) {
                     l.onError(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
                 } finally {
@@ -73,115 +79,248 @@ public class Agent {
         t.start();
     }
 
-    private void loop(Activity act, Prefs prefs, Tts tts, Tools tools, String userText, Listener l) {
+    // -------------------------------------------------------------- prompts
+
+    private String systemPrompt() {
+        boolean acc = RafiqAccessibilityService.INSTANCE != null;
+        return "انت \"رفيق\"، مساعد على موبايل أندرويد. بتتكلم مصري قصير، من غير ماركداون ولا رموز (الكلام بيتقرا بصوت).\n"
+                + "1) نفّذ بالأدوات. متقولش إنك عملت حاجة إلا لو نتيجة الأداة قالت كده.\n"
+                + "2) لو الطلب فيه أكتر من خطوة: نفّذهم كلهم بالترتيب قبل ما ترد. ولو أدوات مش محتاجة نتايج بعض، ناديهم مع بعض في نفس الرد.\n"
+                + "3) الشاشة بتتقرا بـread_screen (عناصر بأرقام). اقرا قبل ما تدوس أو تكتب، واقرا تاني بعد كل خطوة مهمة.\n"
+                + "4) لو الطلب ناقص أو فيه احتمالين، اسأل سؤال واحد بس.\n"
+                + "5) لو أداة رجعت خطأ: قول السبب ببساطة واقترح بديل، ومتكررش نفس المحاولة.\n"
+                + "6) الحاجات الخطيرة (إزالة تطبيق، كتابة في خانة سرية) بتظهر نافذة تأكيد — استنى نتيجتها.\n"
+                + "7) مفيش روت ولا كلمات سر ولا أوامر شل.\n"
+                + "الجهاز: أندرويد " + Build.VERSION.RELEASE + "، خدمة الوصول " + (acc ? "مفعّلة" : "مقفولة")
+                + (acc ? "" : " (لو محتاجها قول للمستخدم يفعّلها من الإعدادات)") + ".";
+    }
+
+    private String planPrompt() {
+        return "انت \"رفيق\"، مساعد على موبايل أندرويد. المزود ده مش بيدعم tool calling، فرد بـJSON بس من غير أي كلام حواليه:\n"
+                + "{\"steps\":[{\"tool\":\"اسم_الأداة\",\"args\":{...}}]}\n"
+                + "أو لما تخلص: {\"final\":\"النص اللي هيتقال للمستخدم\"}\n"
+                + "نفّذ كل خطوات الطلب بالترتيب. لو محتاج نتيجة أداة قبل اللي بعدها، ابعت خطوة واحدة بس واستنى النتيجة.\n"
+                + "نفس القواعد: نفّذ فعلاً، متدّعيش، سؤال واحد لو الطلب ناقص، ومفيش روت ولا كلمات سر.\n"
+                + "الأدوات:\n" + Tools.compactSpec();
+    }
+
+    // ----------------------------------------------------------------- loop
+
+    private void loop() throws Exception {
         if (!prefs.configured()) {
-            l.onError("لسه محتاج تحط مفتاح الـAPI واسم الموديل من الإعدادات.");
+            l.onError("لسه محتاج تحط مفتاح الـAPI من الإعدادات.");
             return;
         }
         l.onBusy(true);
-        JSONArray messages = new JSONArray();
-        try {
-            JSONObject sys = new JSONObject();
-            sys.put("role", "system");
-            sys.put("content", systemPrompt(prefs));
-            messages.put(sys);
-
-            JSONArray hist = new JSONArray(prefs.history());
-            for (int i = 0; i < hist.length(); i++) messages.put(hist.getJSONObject(i));
-
-            JSONObject um = new JSONObject();
-            um.put("role", "user");
-            um.put("content", userText);
-            messages.put(um);
-        } catch (JSONException e) {
-            l.onError("مشكلة في تجهيز الرسائل: " + e.getMessage());
-            return;
-        }
+        messages = new JSONArray();
+        put(messages, "system", systemPrompt());
+        JSONArray hist = new JSONArray(prefs.history());
+        for (int i = 0; i < hist.length(); i++) messages.put(hist.getJSONObject(i));
+        put(messages, "user", userText);
 
         String finalText = null;
         String lastError = null;
+        int emptyRetries = 0;
 
-        for (int round = 0; round < MAX_ROUNDS; round++) {
-            if (cancelled) break;
+        for (int round = 0; round < MAX_ROUNDS && !cancelled; round++) {
             OpenAiClient.Reply r;
             try {
-                r = OpenAiClient.chat(prefs.baseUrl(), prefs.apiKey(), prefs.model(),
-                        messages, Tools.schema(), 0);
+                r = callModel();
             } catch (Exception e) {
-                lastError = e.getMessage() == null ? "فشل الاتصال بالموديل." : e.getMessage();
+                String msg = e.getMessage() == null ? "فشل الاتصال بالموديل." : e.getMessage();
+                if (!planMode && OpenAiClient.looksLikeToolRejection(msg)) {
+                    switchToPlanMode(msg);
+                    continue;
+                }
+                lastError = msg;
                 break;
             }
+
             if (r.toolCalls != null && r.toolCalls.length() > 0) {
-                try {
-                    messages.put(r.message);
-                } catch (Exception e) {
-                    lastError = "رد الموديل مش سليم.";
-                    break;
+                if (r.content != null && !r.content.trim().isEmpty()) {
+                    l.onAssistant(strip(r.content));
                 }
-                for (int i = 0; i < r.toolCalls.length(); i++) {
-                    if (cancelled) break;
-                    String name = "";
-                    String argsRaw = "{}";
-                    String callId = "";
-                    try {
-                        JSONObject tc = r.toolCalls.getJSONObject(i);
-                        callId = tc.optString("id", "call_" + i);
-                        JSONObject fn = tc.getJSONObject("function");
-                        name = fn.optString("name", "");
-                        argsRaw = fn.optString("arguments", "{}");
-                    } catch (JSONException e) {
-                        continue;
-                    }
-                    JSONObject args;
-                    try {
-                        args = argsRaw.trim().isEmpty() ? new JSONObject() : new JSONObject(argsRaw);
-                    } catch (JSONException e) {
-                        args = new JSONObject();
-                    }
-                    String result = tools.run(name, args);
-                    l.onTool(name, result);
-                    try {
-                        JSONObject tm = new JSONObject();
-                        tm.put("role", "tool");
-                        tm.put("tool_call_id", callId);
-                        tm.put("content", trim(result, 4000));
-                        messages.put(tm);
-                    } catch (JSONException ignored) {
-                    }
-                    if ("screenshot".equals(name) && prefs.vision() && !cancelled) {
-                        attachScreenshot(messages, result);
-                    }
+                messages.put(r.message);
+                for (int i = 0; i < r.toolCalls.length() && !cancelled; i++) {
+                    JSONObject tc = r.toolCalls.optJSONObject(i);
+                    if (tc != null) executeToolCall(tc);
                 }
+                emptyRetries = 0;
                 continue;
             }
-            finalText = r.content;
+
+            if (planMode) {
+                String raw = r.content == null ? "" : r.content.trim();
+                JSONObject plan = parsePlan(raw);
+                if (plan != null) {
+                    JSONArray steps = plan.optJSONArray("steps");
+                    if (steps != null && steps.length() > 0) {
+                        executePlanSteps(steps, raw);
+                        emptyRetries = 0;
+                        continue;
+                    }
+                    String fin = plan.optString("final", "");
+                    if (!fin.isEmpty()) {
+                        finalText = fin;
+                        break;
+                    }
+                }
+                if (!raw.isEmpty()) {
+                    finalText = raw;
+                    break;
+                }
+            }
+
+            String text = r.content == null ? "" : r.content.trim();
+            if (text.isEmpty()) {
+                if (emptyRetries < MAX_EMPTY_RETRIES) {
+                    emptyRetries++;
+                    l.onProgress("الرد جه فاضي — بعيد المحاولة (" + emptyRetries + ")");
+                    put(messages, "user", "ردك جه فاضي. كمّل ونفّذ اللي فاضل، أو اكتب \"خلصت\" لو مفيش حاجة تانية.");
+                    continue;
+                }
+                lastError = "الموديل رجّع رد فاضي " + (MAX_EMPTY_RETRIES + 1) + " مرات. جرّب موديل تاني من الإعدادات.";
+                break;
+            }
+
+            if (nudges < 1 && expectedSteps > 1 && toolSteps < expectedSteps && !cancelled) {
+                nudges++;
+                l.onAssistant(strip(text));
+                put(messages, "assistant", text);
+                put(messages, "user", "الطلب كان فيه " + expectedSteps + " خطوات ونفذت " + toolSteps
+                        + ". كمّل الخطوات الناقصة بالأدوات دلوقتي، وبعدين قول خلصت.");
+                continue;
+            }
+
+            finalText = text;
             break;
         }
 
         if (cancelled) {
             l.onAssistant("وقفت.");
-            l.onBusy(false);
             return;
         }
         if (finalText == null || finalText.trim().isEmpty()) {
-            if (lastError != null) l.onError(lastError);
-            else l.onError("الموديل مارجّعش رد. جرب تاني أو غيّر الموديل من الإعدادات.");
-            l.onBusy(false);
+            l.onError(lastError != null ? lastError : "الموديل مارجّعش رد. جرّب تاني أو غيّر الموديل من الإعدادات.");
             return;
         }
-        finalText = stripMarkdown(finalText).trim();
-        l.onAssistant(finalText);
-        if (tts != null) tts.speak(finalText);
-        saveHistory(prefs, userText, finalText);
-        l.onBusy(false);
+
+        String out = strip(finalText).trim();
+        if (expectedSteps > 1 && toolSteps < expectedSteps) {
+            out += "\n\n(الطلب فيه " + expectedSteps + " خطوات ونفذت " + toolSteps
+                    + " — قولّي لو عايز أكمّل الباقي.)";
+        }
+        l.onAssistant(out);
+        if (tts != null) tts.speak(out);
+        saveHistory(userText, out);
+    }
+
+    private OpenAiClient.Reply callModel() throws Exception {
+        JSONArray tools = planMode ? null : Tools.schemaCached();
+        return OpenAiClient.chat(prefs.baseUrl(), prefs.apiKey(), prefs.model(),
+                messages, tools, 0);
+    }
+
+    private void switchToPlanMode(String why) {
+        planMode = true;
+        l.onProgress("المزود مش بيدعم الأدوات — بحوّل لخطة JSON");
+        messages = new JSONArray();
+        try {
+            put(messages, "system", planPrompt());
+            put(messages, "user", userText);
+        } catch (JSONException ignored) {
+        }
+    }
+
+    /** ينفّذ خطوات خطة JSON ويرجّع النتايج للموديل. */
+    private void executePlanSteps(JSONArray steps, String rawText) {
+        StringBuilder res = new StringBuilder();
+        for (int i = 0; i < steps.length() && !cancelled; i++) {
+            JSONObject st = steps.optJSONObject(i);
+            if (st == null) continue;
+            String name = st.optString("tool", st.optString("name", ""));
+            if (name.isEmpty()) continue;
+            JSONObject args = st.optJSONObject("args");
+            if (args == null) args = new JSONObject();
+            toolSteps++;
+            l.onProgress("بينفذ: " + Tools.labelAr(name) + " — خطوة " + toolSteps
+                    + (expectedSteps > 1 ? " من " + expectedSteps : ""));
+            String result = tools.run(name, args);
+            l.onTool(name, result);
+            res.append("- ").append(name).append(": ").append(trim(result, 500)).append('\n');
+        }
+        try {
+            put(messages, "assistant", rawText);
+            put(messages, "user", "نتايج الخطوات:\n" + res
+                    + "\nكمّل الخطوات الباقية، أو رد بـ{\"final\":\"...\"} لو خلصت.");
+        } catch (JSONException ignored) {
+        }
+    }
+
+    private static JSONObject parsePlan(String text) {
+        if (text == null) return null;
+        String t = text.trim();
+        int a = t.indexOf('{');
+        int b = t.lastIndexOf('}');
+        if (a < 0 || b <= a) return null;
+        try {
+            return new JSONObject(t.substring(a, b + 1));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void executeToolCall(JSONObject tc) {
+        String callId = tc.optString("id", "call_" + toolSteps);
+        String name = "";
+        String argsRaw = "{}";
+        try {
+            JSONObject fn = tc.getJSONObject("function");
+            name = fn.optString("name", "");
+            argsRaw = fn.optString("arguments", "{}");
+        } catch (JSONException e) {
+            return;
+        }
+        if (name.isEmpty()) return;
+        JSONObject args;
+        try {
+            args = argsRaw.trim().isEmpty() ? new JSONObject() : new JSONObject(argsRaw);
+        } catch (JSONException e) {
+            args = new JSONObject();
+        }
+        toolSteps++;
+        l.onProgress("بينفذ: " + Tools.labelAr(name) + " — خطوة " + toolSteps
+                + (expectedSteps > 1 ? " من " + expectedSteps : ""));
+        String result = tools.run(name, args);
+        l.onTool(name, result);
+        try {
+            JSONObject tm = new JSONObject();
+            tm.put("role", "tool");
+            tm.put("tool_call_id", callId);
+            tm.put("content", trim(result, 4000));
+            messages.put(tm);
+        } catch (JSONException ignored) {
+        }
+        if ("screenshot".equals(name) && prefs.vision() && !cancelled) {
+            attachScreenshot(messages, result);
+        }
+    }
+
+    // --------------------------------------------------------------- helpers
+
+    private static void put(JSONArray arr, String role, String content) throws JSONException {
+        JSONObject o = new JSONObject();
+        o.put("role", role);
+        o.put("content", content);
+        arr.put(o);
     }
 
     private static String trim(String s, int max) {
         if (s == null) return "";
-        return s.length() <= max ? s : s.substring(0, max) + "…(الباقي متقص)";
+        return s.length() <= max ? s : s.substring(0, max) + "…";
     }
 
-    private static String stripMarkdown(String s) {
+    private static String strip(String s) {
         return s.replace("**", "").replace("__", "").replace("###", "").replace("##", "")
                 .replaceAll("(?m)^[-*]\\s+", "- ")
                 .replace("`", "");
@@ -221,20 +360,14 @@ public class Agent {
         }
     }
 
-    private void saveHistory(Prefs prefs, String user, String assistant) {
+    private void saveHistory(String user, String assistant) {
         try {
             JSONArray old = new JSONArray(prefs.history());
             JSONArray out = new JSONArray();
             int start = Math.max(0, old.length() - (MAX_HISTORY - 2));
             for (int i = start; i < old.length(); i++) out.put(old.getJSONObject(i));
-            JSONObject u = new JSONObject();
-            u.put("role", "user");
-            u.put("content", trim(user, 1500));
-            out.put(u);
-            JSONObject a = new JSONObject();
-            a.put("role", "assistant");
-            a.put("content", trim(assistant, 1500));
-            out.put(a);
+            put(out, "user", trim(user, 1500));
+            put(out, "assistant", trim(assistant, 1500));
             prefs.setHistory(out.toString());
         } catch (Exception ignored) {
         }

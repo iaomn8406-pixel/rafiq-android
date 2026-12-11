@@ -1,8 +1,8 @@
 package com.rafiq.app;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.ActivityNotFoundException;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -12,7 +12,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.speech.RecognizerIntent;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -24,30 +23,34 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 public class MainActivity extends Activity implements Tools.Confirmer {
 
-    private static final int REQ_SPEECH = 101;
+    public static final String EXTRA_AUTO_LISTEN = "com.rafiq.app.AUTO_LISTEN";
+
     private static final int REQ_NOTIF = 102;
+    private static final int REQ_MIC = 103;
 
     private Prefs prefs;
     private Tts tts;
     private Tools tools;
     private Agent agent;
+    private VoiceInput voice;
     private final Handler ui = new Handler(Looper.getMainLooper());
 
     private LinearLayout chat;
     private ScrollView scroll;
     private EditText input;
-    private Button btnSend, btnStop, btnLog, btnSettings;
+    private Button btnSend, btnStop, btnLog, btnSettings, btnMic;
     private TextView status, logText;
     private ScrollView logScroll;
     private boolean logOpen;
     private boolean voiceHintShown;
+    private boolean listening;
+    private boolean autoListenPending;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -62,9 +65,12 @@ public class MainActivity extends Activity implements Tools.Confirmer {
         btnStop = (Button) findViewById(R.id.btnStop);
         btnLog = (Button) findViewById(R.id.btnLog);
         btnSettings = (Button) findViewById(R.id.btnSettings);
+        btnMic = (Button) findViewById(R.id.btnMic);
         status = (TextView) findViewById(R.id.status);
         logText = (TextView) findViewById(R.id.logText);
         logScroll = (ScrollView) findViewById(R.id.logScroll);
+
+        voice = new VoiceInput();
 
         tts = new Tts();
         tts.init(this, new Tts.Listener() {
@@ -96,6 +102,7 @@ public class MainActivity extends Activity implements Tools.Confirmer {
         btnStop.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                stopListening();
                 agent.cancel();
                 tts.stop();
                 addBubble("وقفت.", false);
@@ -107,18 +114,19 @@ public class MainActivity extends Activity implements Tools.Confirmer {
                 startActivity(new Intent(MainActivity.this, SettingsActivity.class));
             }
         });
+        btnMic.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (listening) stopListening();
+                else startListening();
+            }
+        });
         btnLog.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 logOpen = !logOpen;
                 logScroll.setVisibility(logOpen ? View.VISIBLE : View.GONE);
                 if (logOpen) refreshLog();
-            }
-        });
-        findViewById(R.id.btnMic).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                startVoice();
             }
         });
         input.setOnEditorActionListener(new TextView.OnEditorActionListener() {
@@ -134,12 +142,7 @@ public class MainActivity extends Activity implements Tools.Confirmer {
         status.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (RafiqAccessibilityService.INSTANCE == null) {
-                    try {
-                        startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
-                    } catch (Exception ignored) {
-                    }
-                }
+                startActivity(new Intent(MainActivity.this, PermissionsActivity.class));
             }
         });
 
@@ -151,6 +154,31 @@ public class MainActivity extends Activity implements Tools.Confirmer {
             startActivity(new Intent(this, SettingsActivity.class));
         }
         askNotificationPermission();
+
+        if (prefs.bgService() && !RafiqService.running) {
+            try {
+                RafiqService.start(this, prefs.bubble());
+            } catch (Exception ignored) {
+            }
+        }
+        handleIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIntent(intent);
+    }
+
+    /** لو اتفتح كمساعد (ضغط مطول على الهوم) أو من البالونة/الزرار: يسمع على طول. */
+    private void handleIntent(Intent i) {
+        if (i == null) return;
+        boolean viaAssistant = Intent.ACTION_ASSIST.equals(i.getAction())
+                || "android.intent.action.VOICE_COMMAND".equals(i.getAction());
+        boolean auto = i.getBooleanExtra(EXTRA_AUTO_LISTEN, false) || viaAssistant;
+        if (auto && prefs.autoListen()) autoListenPending = true;
+        i.removeExtra(EXTRA_AUTO_LISTEN);
     }
 
     @Override
@@ -158,6 +186,21 @@ public class MainActivity extends Activity implements Tools.Confirmer {
         super.onResume();
         tts.applySettings(prefs.voice(), prefs.speed(), prefs.muted());
         updateStatus();
+        if (autoListenPending) {
+            autoListenPending = false;
+            ui.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    startListening();
+                }
+            }, 350);
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        if (listening) stopListening();
+        super.onPause();
     }
 
     @Override
@@ -166,6 +209,7 @@ public class MainActivity extends Activity implements Tools.Confirmer {
             agent.cancel();
         } catch (Exception ignored) {
         }
+        if (voice != null) voice.destroy();
         tts.shutdown();
         super.onDestroy();
     }
@@ -178,12 +222,122 @@ public class MainActivity extends Activity implements Tools.Confirmer {
         }
     }
 
+    private boolean hasMic() {
+        if (Build.VERSION.SDK_INT < 23) return true;
+        return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    // ---------------------------------------------------------------- الصوت
+
+    private void startListening() {
+        if (agentBusy) {
+            Toast.makeText(this, "استنى الرد يخلص الأول.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!hasMic()) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+            return;
+        }
+        if (!VoiceInput.available(this)) {
+            Toast.makeText(this, "مفيش محرك تعرّف صوت على الجهاز.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        listening = true;
+        setListeningUi(true);
+        voice.start(this, new VoiceInput.Listener() {
+            @Override
+            public void onReadyForSpeech() {
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        status.setText("بسمع…");
+                    }
+                });
+            }
+
+            @Override
+            public void onPartial(String text) {
+                final String t = text;
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        input.setText(t);
+                        input.setSelection(input.getText().length());
+                    }
+                });
+            }
+
+            @Override
+            public void onFinal(String text) {
+                final String t = text;
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        listening = false;
+                        setListeningUi(false);
+                        input.setText(t);
+                        send();
+                    }
+                });
+            }
+
+            @Override
+            public void onError(final String message) {
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        listening = false;
+                        setListeningUi(false);
+                        Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show();
+                    }
+                });
+            }
+
+            @Override
+            public void onEnd() {
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        listening = false;
+                        setListeningUi(false);
+                    }
+                });
+            }
+        });
+    }
+
+    private void stopListening() {
+        listening = false;
+        if (voice != null) voice.stop();
+        setListeningUi(false);
+    }
+
+    private void setListeningUi(boolean on) {
+        btnMic.setText(on ? "⏹" : getString(R.string.mic));
+        btnMic.setBackgroundTintList(android.content.res.ColorStateList.valueOf(on ? 0xFFF85149 : 0xFF1F2630));
+        if (!on) updateStatus();
+        else status.setText("بسمع… اتكلم");
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(req, perms, res);
+        if (req == REQ_MIC && res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) {
+            startListening();
+        }
+    }
+
+    // ----------------------------------------------------------------- الواجهة
+
+    private boolean agentBusy;
+
     private void updateStatus() {
         boolean acc = RafiqAccessibilityService.INSTANCE != null;
         String voice;
         if (prefs.muted()) voice = "مكتوم";
         else voice = tts.ready() ? "شغال" : "…";
-        status.setText("الوصول: " + (acc ? "مفعّلة" : "مقفولة") + " · الصوت: " + voice);
+        String bg = RafiqService.running ? " · الخلفية: شغال" : "";
+        status.setText("الوصول: " + (acc ? "مفعّلة" : "مقفولة") + " · الصوت: " + voice + bg);
         status.setTextColor(acc ? 0xFF3FB950 : 0xFFF85149);
     }
 
@@ -276,6 +430,7 @@ public class MainActivity extends Activity implements Tools.Confirmer {
 
             @Override
             public void onBusy(final boolean busy) {
+                agentBusy = busy;
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
@@ -285,32 +440,6 @@ public class MainActivity extends Activity implements Tools.Confirmer {
                 });
             }
         });
-    }
-
-    private void startVoice() {
-        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-EG");
-        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ar-EG");
-        i.putExtra(RecognizerIntent.EXTRA_PROMPT, "اتكلم…");
-        try {
-            startActivityForResult(i, REQ_SPEECH);
-        } catch (ActivityNotFoundException e) {
-            Toast.makeText(this, "مفيش تطبيق تعرّف صوت على الجهاز. نزّل Google app أو اكتب بالكلام.", Toast.LENGTH_LONG).show();
-        }
-    }
-
-    @Override
-    protected void onActivityResult(int req, int res, Intent data) {
-        super.onActivityResult(req, res, data);
-        if (req == REQ_SPEECH && res == RESULT_OK && data != null) {
-            ArrayList<String> r = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
-            if (r != null && !r.isEmpty()) {
-                input.setText(r.get(0));
-                input.setSelection(input.getText().length());
-                send();
-            }
-        }
     }
 
     /** تأكيد الحركات الخطيرة: بيوقف الوكيل لحد ما المستخدم يرد. */

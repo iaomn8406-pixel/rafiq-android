@@ -106,6 +106,30 @@ public class Prefs {
         return sp.getString("timers", "[]");
     }
 
+    public boolean bgService() {
+        return sp.getBoolean("bg_service", false);
+    }
+
+    public void setBgService(boolean v) {
+        sp.edit().putBoolean("bg_service", v).apply();
+    }
+
+    public boolean bubble() {
+        return sp.getBoolean("bubble", false);
+    }
+
+    public void setBubble(boolean v) {
+        sp.edit().putBoolean("bubble", v).apply();
+    }
+
+    public boolean autoListen() {
+        return sp.getBoolean("auto_listen", true);
+    }
+
+    public void setAutoListen(boolean v) {
+        sp.edit().putBoolean("auto_listen", v).apply();
+    }
+
     public void setTimers(String json) {
         sp.edit().putString("timers", json).apply();
     }

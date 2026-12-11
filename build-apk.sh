@@ -15,8 +15,8 @@ OUT="$ROOT/dist"
 KS="${RAFIQ_KEYSTORE:-}"
 KSPASS="${RAFIQ_KS_PASS:-}"
 KS_ALIAS="${RAFIQ_KS_ALIAS:-rafiq}"
-VERSION_NAME="${VERSION_NAME:-0.1.1}"
-VERSION_CODE="${VERSION_CODE:-2}"
+VERSION_NAME="${VERSION_NAME:-0.2.0}"
+VERSION_CODE="${VERSION_CODE:-3}"
 
 # --- JDK (محتاجين javac و keytool)
 if [ -z "${JAVA_HOME:-}" ] || [ ! -x "${JAVA_HOME}/bin/javac" ]; then

@@ -12,6 +12,7 @@ import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
@@ -33,7 +34,7 @@ public class SettingsActivity extends Activity {
     private EditText customBaseUrl, apiKey, manualModel;
     private TextView resolvedUrl, modelHint, testResult, voiceWarning, accStatus;
     private SeekBar speed;
-    private CheckBox vision;
+    private CheckBox vision, bgService, bubble, autoListen;
     private Button btnMute, btnTest, btnFetchModels;
 
     private final List<String> modelItems = new ArrayList<>();
@@ -64,6 +65,73 @@ public class SettingsActivity extends Activity {
         accStatus = (TextView) findViewById(R.id.accStatus);
         speed = (SeekBar) findViewById(R.id.speed);
         vision = (CheckBox) findViewById(R.id.vision);
+        bgService = (CheckBox) findViewById(R.id.bgService);
+        bubble = (CheckBox) findViewById(R.id.bubble);
+        autoListen = (CheckBox) findViewById(R.id.autoListen);
+        bgService.setChecked(prefs.bgService() || RafiqService.running);
+        bubble.setChecked(prefs.bubble());
+        autoListen.setChecked(prefs.autoListen());
+
+        bgService.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton b, boolean checked) {
+                prefs.setBgService(checked);
+                if (checked) {
+                    RafiqService.start(SettingsActivity.this, prefs.bubble());
+                } else {
+                    bubble.setChecked(false);
+                    RafiqService.stop(SettingsActivity.this);
+                }
+            }
+        });
+
+        bubble.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton b, boolean checked) {
+                if (checked) {
+                    if (!RafiqService.canDrawOverlay(SettingsActivity.this)) {
+                        b.setChecked(false);
+                        Toast.makeText(SettingsActivity.this, "البالونة محتاجة صلاحية «الظهور فوق التطبيقات».", Toast.LENGTH_LONG).show();
+                        startActivity(new Intent(SettingsActivity.this, PermissionsActivity.class));
+                        return;
+                    }
+                    prefs.setBubble(true);
+                    prefs.setBgService(true);
+                    bgService.setChecked(true);
+                    RafiqService.start(SettingsActivity.this, true);
+                } else {
+                    prefs.setBubble(false);
+                    Intent i = new Intent(SettingsActivity.this, RafiqService.class);
+                    i.setAction(RafiqService.ACTION_BUBBLE_OFF);
+                    startService(i);
+                }
+            }
+        });
+
+        autoListen.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton b, boolean checked) {
+                prefs.setAutoListen(checked);
+            }
+        });
+
+        findViewById(R.id.btnPermissions).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(SettingsActivity.this, PermissionsActivity.class));
+            }
+        });
+
+        findViewById(R.id.btnTtsSettings).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    startActivity(new Intent("com.android.settings.TTS_SETTINGS"));
+                } catch (Exception e) {
+                    Toast.makeText(SettingsActivity.this, "مش لاقي إعدادات الصوت على الجهاز.", Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
         btnMute = (Button) findViewById(R.id.btnMute);
         btnTest = (Button) findViewById(R.id.btnTest);
         btnFetchModels = (Button) findViewById(R.id.btnFetchModels);

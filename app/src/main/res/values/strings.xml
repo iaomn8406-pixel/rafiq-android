@@ -13,4 +13,5 @@
     <string name="welcome">أهلاً، أنا رفيق. اكتب أو قول عايز إيه وأنا أنفذه على الموبايل.</string>
     <string name="need_key">لسه محتاج تحط مفتاح الـAPI من الإعدادات الأول.</string>
     <string name="no_arabic_voice">مفيش صوت عربي على الجهاز — نزّل صوت عربي من إعدادات النظام (النطق الصوتي) عشان رفيق يرد بالعربي.</string>
+    <string name="permissions_title">إعداد رفيق والصلاحيات</string>
 </resources>

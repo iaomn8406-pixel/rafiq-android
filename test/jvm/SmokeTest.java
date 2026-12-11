@@ -153,6 +153,24 @@ public class SmokeTest {
         check(com.rafiq.app.Tools.compactSpec().contains("open_app") && com.rafiq.app.Tools.compactSpec().length() > 200,
                 "وصف الأدوات المختصر (لمسار خطة JSON) اتولد");
 
+        // مزود بأسرع موديل + أدوات السرعة
+        boolean fastOk = true;
+        for (com.rafiq.app.Providers.P p : provs) {
+            if (p.custom) continue;
+            if (p.fast == null || p.fast.isEmpty()) fastOk = false;
+            boolean inFallback = false;
+            for (String fm : p.fallback) if (fm.equals(p.fast)) inFallback = true;
+            if (!inFallback) fastOk = false;
+        }
+        check(fastOk, "كل مزود ليه «أسرع موديل» موجود في القايمة");
+        boolean hasRunSteps = false, hasWaitFor = false;
+        for (int i = 0; i < tools.length(); i++) {
+            String n = tools.getJSONObject(i).getJSONObject("function").getString("name");
+            if ("run_steps".equals(n)) hasRunSteps = true;
+            if ("wait_for".equals(n)) hasWaitFor = true;
+        }
+        check(hasRunSteps && hasWaitFor, "أدوات السرعة (run_steps + wait_for) موجودة");
+
         // روتين البحث: صياغات ومطابقة
         java.util.List<String> vars = com.rafiq.app.Tools.variants("مسلسل الهروب الكبير");
         check(vars.size() >= 2 && vars.get(0).equals("مسلسل الهروب الكبير"), "صياغات البحث: " + vars);

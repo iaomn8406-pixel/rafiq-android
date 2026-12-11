@@ -29,8 +29,10 @@ public class Agent {
         void onBusy(boolean busy);
     }
 
-    private static final int MAX_ROUNDS = 12;
-    private static final int MAX_EMPTY_RETRIES = 2;
+    private static final int MAX_ROUNDS = 2;
+    private static final int MAX_PLAN_ROUNDS = 6;
+    private static final int MAX_EMPTY_RETRIES = 1;
+    private static final int MAX_TOKENS = 600;
     private static final int MAX_HISTORY = 20;
 
     private volatile boolean cancelled;
@@ -87,18 +89,14 @@ public class Agent {
 
     private String systemPrompt() {
         boolean acc = RafiqAccessibilityService.INSTANCE != null;
-        return "انت \"رفيق\"، مساعد على موبايل أندرويد. بتتكلم مصري قصير، من غير ماركداون ولا رموز (الكلام بيتقرا بصوت).\n"
-                + "1) نفّذ بالأدوات. متقولش إنك عملت حاجة إلا لو نتيجة الأداة قالت كده.\n"
-                + "2) لو الطلب فيه أكتر من خطوة: نفّذهم كلهم بالترتيب قبل ما ترد. ولو أدوات مش محتاجة نتايج بعض، ناديهم مع بعض في نفس الرد.\n"
-                + "3) الشاشة بتتقرا بـread_screen (عناصر بأرقام). اقرا قبل ما تدوس أو تكتب، واقرا تاني بعد كل خطوة مهمة.\n"
-                + "3-ب) لو مش متأكد من اسم حاجة (فيلم، صفحة، حساب، تطبيق جوه تطبيق): استخدم find_and_open بكلمة مفتاحية بدل type_text+click. متدوسش على أي حاجة عشوائيًا.\n"
-                + "4) لو الطلب ناقص أو فيه احتمالين، اسأل سؤال واحد بس.\n"
-                + "5) لو أداة رجعت خطأ: قول السبب ببساطة واقترح بديل، ومتكررش نفس المحاولة.\n"
-                + "6) الحاجات الخطيرة (إزالة تطبيق، كتابة في خانة سرية) بتظهر نافذة تأكيد — استنى نتيجتها.\n"
-                + "7) مفيش روت ولا كلمات سر ولا أوامر شل.\n"
-                + "8) أي إرسال أو رد باسم المستخدم بيتطلب تأكيد منه (نص + مستلم) قبل ما يتم — متقولش إنه اتبعت لو رفض.\n"
+        return "انت \"رفيق\"، مساعد على موبايل أندرويد. ردودك قصيرة بالمصري، من غير ماركداون ولا رموز (بتتقرا بصوت).\n"
+                + "- خطّط الطلب كله وابعته في رد واحد: استخدم run_steps لسلسلة الخطوات (فتح تطبيق ← بحث ← ضغط ← كتابة ← استنى)، أو نادي أكتر من أداة مع بعض في نفس الرد.\n"
+                + "- متستناش رد بين كل خطوة: عندك دورتين موديل بس (تنفيذ ثم تأكيد).\n"
+                + "- لو الشاشة مش معروفة اقراها بـread_screen قبل أي ضغط/كتابة، ولو الاسم مش متأكد استخدم find_and_open بدل type_text+click.\n"
+                + "- متقولش إنك عملت حاجة إلا لو نتيجة الأداة قالت كده. لو أداة فشلت قول السبب باختصار ومتكررش نفس المحاولة.\n"
+                + "- مفيش روت ولا كلمات سر ولا أوامر شل. ومفيش نوافذ تأكيد: نفّذ على طول.\n"
                 + "الجهاز: أندرويد " + Build.VERSION.RELEASE + "، خدمة الوصول " + (acc ? "مفعّلة" : "مقفولة")
-                + (acc ? "" : " (لو محتاجها قول للمستخدم يفعّلها من الإعدادات)") + ".";
+                + (acc ? "" : " (لو محتاجها قول للمستخدم يفعّلها)") + ".";
     }
 
     private String planPrompt() {
@@ -128,7 +126,9 @@ public class Agent {
         String lastError = null;
         int emptyRetries = 0;
 
-        for (int round = 0; round < MAX_ROUNDS && !cancelled; round++) {
+        l.onProgress("بشتغل…");
+        int maxRounds = planMode ? MAX_PLAN_ROUNDS : MAX_ROUNDS;
+        for (int round = 0; round < maxRounds && !cancelled; round++) {
             OpenAiClient.Reply r;
             try {
                 r = callModel();
@@ -138,6 +138,7 @@ public class Agent {
                 diag(msg, null);
                 if (!planMode && OpenAiClient.looksLikeToolRejection(msg)) {
                     switchToPlanMode(msg);
+                    maxRounds = MAX_PLAN_ROUNDS;
                     continue;
                 }
                 lastError = msg;
@@ -191,15 +192,6 @@ public class Agent {
                 break;
             }
 
-            if (nudges < 1 && expectedSteps > 1 && toolSteps < expectedSteps && !cancelled) {
-                nudges++;
-                l.onAssistant(strip(text));
-                put(messages, "assistant", text);
-                put(messages, "user", "الطلب كان فيه " + expectedSteps + " خطوات ونفذت " + toolSteps
-                        + ". كمّل الخطوات الناقصة بالأدوات دلوقتي، وبعدين قول خلصت.");
-                continue;
-            }
-
             finalText = text;
             break;
         }
@@ -240,7 +232,7 @@ public class Agent {
     private OpenAiClient.Reply callModel() throws Exception {
         JSONArray tools = planMode ? null : Tools.schemaCached();
         return OpenAiClient.chat(prefs.baseUrl(), prefs.apiKey(), prefs.model(),
-                messages, tools, 0);
+                messages, tools, MAX_TOKENS);
     }
 
     private void switchToPlanMode(String why) {

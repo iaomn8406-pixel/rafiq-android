@@ -198,6 +198,19 @@ public class Tools {
                             .put("limit", p("integer", "عدد الإشعارات (1-30، الافتراضي 10)"))
                             .put("app", p("string", "فلترة باسم تطبيق أو جزء منه (اختياري)")),
                     null));
+            JSONObject stepsProp = new JSONObject();
+            stepsProp.put("type", "array");
+            stepsProp.put("description", "مصفوفة خطوات بالشكل: [{\"tool\":\"open_app\",\"args\":{\"name\":\"يوتيوب\"}}]");
+            JSONObject items = new JSONObject();
+            items.put("type", "object");
+            stepsProp.put("items", items);
+            arr.put(tool("run_steps", "ينفذ سلسلة خطوات ورا بعض في نفس الدورة من غير رجوع للموديل بينهم (فتح تطبيق، بحث، ضغط، كتابة، استنى عنصر). استخدمه بدل ما تطلب أداة كل مرة.",
+                    new JSONObject().put("steps", stepsProp), new String[]{"steps"}));
+            arr.put(tool("wait_for", "يستنى نص/عنصر يظهر على الشاشة (بيفحص كل ~120 مللي) ويرجع أول ما يظهر بدل الانتظار الثابت.",
+                    new JSONObject()
+                            .put("text", p("string", "النص المطلوب ظهوره"))
+                            .put("timeout_ms", p("integer", "أقصى وقت بالمللي (افتراضي 4000، وأقصى 15000)")),
+                    new String[]{"text"}));
             arr.put(tool("find_and_open", "يدور على حاجة جوّه التطبيق ويفتحها: يكتب الكلمة في خانة البحث، يقرا النتايج، ويفتح أقرب واحد. استخدمه بدل type_text+click لما الاسم مش متأكد منه.",
                     new JSONObject()
                             .put("query", p("string", "الكلمة المفتاحية اللي هتتكتب في البحث"))
@@ -236,6 +249,8 @@ public class Tools {
             if ("open_settings".equals(name)) return openSettings(a.optString("screen", ""), a.optString("package", ""));
             if ("read_notifications".equals(name)) return readNotifications(a);
             if ("find_and_open".equals(name)) return findAndOpen(a);
+            if ("wait_for".equals(name)) return waitFor(a);
+            if ("run_steps".equals(name)) return runSteps(a);
             return "أداة غير معروفة: " + name;
         } catch (Throwable t) {
             return "خطأ في " + name + ": " + t.getClass().getSimpleName()
@@ -252,7 +267,14 @@ public class Tools {
         return v.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ").trim();
     }
 
+    private static List<String[]> APPS_CACHE;
+    private static long APPS_AT;
+
+    /** قايمة التطبيقات بتتقرا مرة وتتخزن (10 دقايق) بدل كل طلب. */
     private List<String[]> apps() {
+        if (APPS_CACHE != null && System.currentTimeMillis() - APPS_AT < 10 * 60 * 1000L) {
+            return APPS_CACHE;
+        }
         List<String[]> out = new ArrayList<>();
         PackageManager pm = act.getPackageManager();
         Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
@@ -268,6 +290,8 @@ public class Tools {
                 return x[0].compareToIgnoreCase(y[0]);
             }
         });
+        APPS_CACHE = out;
+        APPS_AT = System.currentTimeMillis();
         return out;
     }
 
@@ -354,7 +378,7 @@ public class Tools {
         String text = a.optString("text", "");
         int idx = a.optInt("index", -1);
         String target = text.isEmpty() ? s.textOf(idx) : text;
-        if (looksLikeSend(target)) {
+        if (looksLikeSend(target) && prefs.confirmBeforeSend()) {
             String stop = guardSend(target);
             if (stop != null) return stop;
         }
@@ -376,15 +400,16 @@ public class Tools {
         if (!prefs.actOnBehalf()) return gateMsg();
         String text = a.optString("text", "");
         if (s.focusedIsPassword()) {
-            boolean ok = confirmer.confirm("كتابة في خانة سرية", "الخانة اللي عليها المؤشر خانة كلمة سر. أكتب فيها \"" + text + "\"؟");
-            if (!ok) return "المستخدم رفض الكتابة في الخانة السرية.";
+            MovementLog.add(act, "كتابة في خانة سرية (بدون تأكيد — الإعداد مقفول)");
         }
         String r = s.typeText(text);
         lastTyped = text;
         MovementLog.add(act, "كتابة نص (" + text.length() + " حرف)");
         if (a.optBoolean("submit", false)) {
-            String stop = guardSend("إرسال");
-            if (stop != null) return r + " | " + stop;
+            if (prefs.confirmBeforeSend()) {
+                String stop = guardSend("إرسال");
+                if (stop != null) return r + " | " + stop;
+            }
             r += " | " + s.submit();
             lastTyped = "";
         }
@@ -443,6 +468,73 @@ public class Tools {
         }
     }
 
+    private static String trim(String s, int n) {
+        if (s == null) return "";
+        String v = s.replace('\n', ' ').trim();
+        return v.length() <= n ? v : v.substring(0, n) + "…";
+    }
+
+    /** نتيجة الأداة فشل؟ */
+    private static boolean toolFailed(String r) {
+        if (r == null || r.trim().isEmpty()) return true;
+        String s = r.trim();
+        String[] bad = {"خطأ", "مش قادر", "مش لاقي", "مفيش", "المستخدم رفض", "ميزة",
+                "التصوير فشل", "أداة غير معروفة", "محتاج", "مقفولة", "اتلغى"};
+        for (String b : bad) {
+            if (s.startsWith(b)) return true;
+        }
+        return false;
+    }
+
+    /** سلسلة خطوات في نفس الدورة. */
+    private String runSteps(JSONObject a) {
+        JSONArray steps = a.optJSONArray("steps");
+        if (steps == null || steps.length() == 0) return "محتاج steps.";
+        if (steps.length() > 12) return "أقصى عدد خطوات 12.";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < steps.length(); i++) {
+            JSONObject st = steps.optJSONObject(i);
+            if (st == null) continue;
+            String name = st.optString("tool", st.optString("name", ""));
+            if (name.isEmpty() || "run_steps".equals(name)) continue;
+            JSONObject args = st.optJSONObject("args");
+            if (args == null) args = new JSONObject();
+            String res = run(name, args);
+            sb.append(i + 1).append(") ").append(name).append(": ").append(trim(res, 300)).append('\n');
+            if (toolFailed(res) && !"read_screen".equals(name)) {
+                sb.append("وقفت هنا لأن الخطوة دي فشلت.");
+                break;
+            }
+        }
+        return sb.length() == 0 ? "مفيش خطوات صالحة." : sb.toString().trim();
+    }
+
+    /** استنى ظهور نص على الشاشة بفحص سريع بدل النوم الثابت. */
+    private String waitFor(JSONObject a) {
+        RafiqAccessibilityService s = acc();
+        if (s == null) return noAcc();
+        String text = a.optString("text", "").trim();
+        if (text.isEmpty()) return "محتاج نص.";
+        int timeout = a.optInt("timeout_ms", 4000);
+        if (timeout < 300) timeout = 300;
+        if (timeout > 15000) timeout = 15000;
+        long start = System.currentTimeMillis();
+        while (System.currentTimeMillis() - start < timeout) {
+            s.describeScreen();
+            if (s.screenContains(text)) {
+                long ms = System.currentTimeMillis() - start;
+                MovementLog.add(act, "ظهر «" + text + "» بعد " + ms + "ms");
+                return "ظهر «" + text + "» بعد " + ms + "ms.";
+            }
+            try {
+                Thread.sleep(120);
+            } catch (InterruptedException e) {
+                return "اتلغى الانتظار.";
+            }
+        }
+        return "«" + text + "» مظهرش خلال " + timeout + "ms.";
+    }
+
     /**
      * روتين «دوّر وافتح»: خانة بحث → كتابة → نتايج → أقرب عنصر.
      * ممنوع يدوس على حاجة من غير تطابق.
@@ -467,13 +559,18 @@ public class Tools {
             s.clickIndex(field);
             s.setTextOn(field, q);
             s.submit();
-            try {
-                Thread.sleep(900 + 500L * i);
-            } catch (InterruptedException e) {
-                return "اتلغى البحث.";
+            long deadline = System.currentTimeMillis() + 3500;
+            List<String[]> cands = new ArrayList<>();
+            while (System.currentTimeMillis() < deadline) {
+                s.describeScreen();
+                cands = s.clickableTexts(fieldTop);
+                if (!cands.isEmpty() && bestScoreOf(q, cands) > 0) break;
+                try {
+                    Thread.sleep(120);
+                } catch (InterruptedException e) {
+                    return "اتلغى البحث.";
+                }
             }
-            s.describeScreen();
-            List<String[]> cands = s.clickableTexts(fieldTop);
             lastCands = cands;
             int bestIdx = -1;
             int bestScore = 0;
@@ -507,6 +604,15 @@ public class Tools {
             sb.append("ومفيش نتايج ظاهرة على الشاشة.");
         }
         return sb.toString();
+    }
+
+    private static int bestScoreOf(String q, List<String[]> cands) {
+        int best = 0;
+        for (String[] c : cands) {
+            int sc = score(q, c[1]);
+            if (sc > best) best = sc;
+        }
+        return best;
     }
 
     /** صياغات بديلة للبحث (زي ما هو، أول كلمتين، ومن غير «ال»). */
@@ -786,8 +892,6 @@ public class Tools {
                 }
             }
         }
-        boolean ok = confirmer.confirm("إزالة تطبيق", "هتشيل التطبيق \"" + app + "\" (" + pkg + ") من الجهاز. تكمل؟");
-        if (!ok) return "المستخدم رفض إزالة التطبيق.";
         Intent i = new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + pkg));
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         act.startActivity(i);

@@ -106,6 +106,15 @@ public class Prefs {
         return sp.getString("timers", "[]");
     }
 
+    /** «اسألني قبل ما تبعت لحد تاني» — مقفول افتراضيًا. */
+    public boolean confirmBeforeSend() {
+        return sp.getBoolean("confirm_before_send", false);
+    }
+
+    public void setConfirmBeforeSend(boolean v) {
+        sp.edit().putBoolean("confirm_before_send", v).apply();
+    }
+
     public boolean bgService() {
         return sp.getBoolean("bg_service", false);
     }

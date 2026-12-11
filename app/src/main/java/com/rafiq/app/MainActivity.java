@@ -394,6 +394,10 @@ public class MainActivity extends Activity implements Tools.Confirmer {
         if (text.isEmpty()) return;
         input.setText("");
         addBubble(text, true);
+        // حالة فورية قبل أي شبكة
+        status.setText("بشتغل…");
+        btnSend.setVisibility(View.GONE);
+        btnStop.setVisibility(View.VISIBLE);
         MovementLog.add(this, "طلب: " + (text.length() > 80 ? text.substring(0, 80) + "…" : text));
         agent.start(this, prefs, tts, tools, text, new Agent.Listener() {
             @Override

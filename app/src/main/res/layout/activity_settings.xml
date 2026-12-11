@@ -362,10 +362,18 @@
             android:textColor="@color/text"
             android:textSize="13sp" />
 
+        <CheckBox
+            android:id="@+id/confirmSend"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="اسألني قبل ما تبعت لحد تاني (مقفول افتراضيًا)"
+            android:textColor="@color/text"
+            android:textSize="13sp" />
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="الميزة دي بتستخدم خدمة الوصول عشان رفيق يفتح التطبيقات ويقرا شاشتها ويكتب ويضغط بدالك. بعض التطبيقات بتمنع ده (زي تطبيقات البنوك وشاشات الدفع). وأي رسالة أو رد هيتبعت باسمك، بيظهرلك تأكيد فيه النص والمستلم قبل الإرسال، وتقدر تلغي. مفيش إرسال تلقائي، ومفيش قراءة لكلمات السر."
+            android:text="الميزة دي بتستخدم خدمة الوصول عشان رفيق يفتح التطبيقات ويقرا شاشتها ويكتب ويضغط بدالك. بعض التطبيقات بتمنع ده (زي تطبيقات البنوك وشاشات الدفع). افتراضيًا رفيق بينفذ على طول من غير أي نافذة تأكيد؛ لو عايز يسألك قبل أي إرسال/رد لحد تاني، شغّل المفتاح اللي فوق. مفيش قراءة لكلمات السر."
             android:textSize="11sp"
             android:textColor="@color/muted" />
 
@@ -458,7 +466,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="رفيق 0.5.0 — نسخة أندرويد. المفتاح والمحادثة بيتخزنوا على الجهاز بس (SharedPreferences خاصة بالتطبيق)."
+            android:text="رفيق 0.6.0 — نسخة أندرويد. المفتاح والمحادثة بيتخزنوا على الجهاز بس (SharedPreferences خاصة بالتطبيق)."
             android:textSize="11sp"
             android:textColor="@color/muted" />
     </LinearLayout>

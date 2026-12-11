@@ -34,7 +34,7 @@ public class SettingsActivity extends Activity {
     private EditText customBaseUrl, apiKey, manualModel;
     private TextView resolvedUrl, modelHint, testResult, voiceWarning, accStatus;
     private SeekBar speed;
-    private CheckBox vision, bgService, bubble, autoListen, actOnBehalf;
+    private CheckBox vision, bgService, bubble, autoListen, actOnBehalf, confirmSend;
     private Button btnMute, btnTest, btnFetchModels;
 
     private final List<String> modelItems = new ArrayList<>();
@@ -69,6 +69,14 @@ public class SettingsActivity extends Activity {
         bubble = (CheckBox) findViewById(R.id.bubble);
         autoListen = (CheckBox) findViewById(R.id.autoListen);
         actOnBehalf = (CheckBox) findViewById(R.id.actOnBehalf);
+        confirmSend = (CheckBox) findViewById(R.id.confirmSend);
+        confirmSend.setChecked(prefs.confirmBeforeSend());
+        confirmSend.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton b, boolean checked) {
+                prefs.setConfirmBeforeSend(checked);
+            }
+        });
         actOnBehalf.setChecked(prefs.actOnBehalf());
         actOnBehalf.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override
@@ -294,8 +302,11 @@ public class SettingsActivity extends Activity {
         resolvedUrl.setText(base + "/chat/completions");
         fillFallbackModels(p);
         if (resetModel) {
-            modelHint.setText("دوس «جيب الموديلات» بعد ما تحط المفتاح، أو اختار من القايمة.");
+            modelHint.setText(p.fast == null || p.fast.isEmpty()
+                    ? "دوس «جيب الموديلات» بعد ما تحط المفتاح، أو اختار من القايمة."
+                    : "الافتراضي المقترح: " + p.fast + " (أسرع موديل للمزود ده). تقدر تدوس «جيب الموديلات» وتغيّره.");
             manualModelRow.setVisibility(View.GONE);
+            if (p.fast != null && !p.fast.isEmpty()) selectStoredModel(p.fast);
         }
     }
 
@@ -543,6 +554,7 @@ public class SettingsActivity extends Activity {
         prefs.setSpeed(0.5f + speed.getProgress() * 0.1f);
         prefs.setVision(vision.isChecked());
         prefs.setActOnBehalf(actOnBehalf.isChecked());
+        prefs.setConfirmBeforeSend(confirmSend.isChecked());
         Tts t = Tts.shared;
         if (t != null) t.applySettings(prefs.voice(), prefs.speed(), prefs.muted());
         return true;

@@ -47,6 +47,20 @@ public class OpenAiClient {
 
     public static Reply chat(String baseUrl, String key, String model, JSONArray messages,
                              JSONArray tools, int maxTokens) throws IOException {
+        try {
+            return chatOnce(baseUrl, key, model, messages, tools, maxTokens);
+        } catch (IOException e) {
+            String m = e.getMessage() == null ? "" : e.getMessage();
+            // بعض الموديلات (o-series) بترفض max_tokens — نعيد مرة واحدة من غيره
+            if (maxTokens > 0 && m.toLowerCase(java.util.Locale.ROOT).contains("max_tokens")) {
+                return chatOnce(baseUrl, key, model, messages, tools, 0);
+            }
+            throw e;
+        }
+    }
+
+    private static Reply chatOnce(String baseUrl, String key, String model, JSONArray messages,
+                                  JSONArray tools, int maxTokens) throws IOException {
         String url = trimSlash(baseUrl) + "/chat/completions";
         JSONObject body = new JSONObject();
         try {
@@ -77,6 +91,7 @@ public class OpenAiClient {
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             c.setRequestProperty("Authorization", "Bearer " + key);
             c.setRequestProperty("Accept", "application/json");
+            c.setRequestProperty("Connection", "keep-alive");
             byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
             c.setFixedLengthStreamingMode(payload.length);
             OutputStream os = c.getOutputStream();
@@ -110,9 +125,12 @@ public class OpenAiClient {
         } finally {
             current = null;
             lastMs = System.currentTimeMillis() - t0;
-            try {
-                c.disconnect();
-            } catch (Exception ignored) {
+            // النجاح: مانقفلش الاتصال عشان يفضل في الـkeep-alive pool
+            if (lastStatus < 200 || lastStatus >= 300) {
+                try {
+                    c.disconnect();
+                } catch (Exception ignored) {
+                }
             }
         }
     }

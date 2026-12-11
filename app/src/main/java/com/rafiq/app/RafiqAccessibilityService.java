@@ -189,6 +189,16 @@ public class RafiqAccessibilityService extends AccessibilityService {
         return t;
     }
 
+    /** الشاشة فيها النص ده (في أي عنصر)؟ */
+    public boolean screenContains(String text) {
+        String q = norm(text);
+        if (q.isEmpty()) return false;
+        for (NodeRef r : snapshot) {
+            if (norm(r.text).contains(q) || norm(r.desc).contains(q)) return true;
+        }
+        return false;
+    }
+
     /** رقم خانة البحث على الشاشة (أو -1). */
     public int findSearchFieldIndex() {
         if (snapshot.isEmpty()) describeScreen();

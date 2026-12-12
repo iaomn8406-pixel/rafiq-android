@@ -155,6 +155,7 @@ public class Tools {
             case "cancel_timer": return "إلغاء مؤقت";
             case "uninstall_app": return "إزالة تطبيق";
             case "open_settings": return "فتح إعدادات";
+            case "play_item": return "تشغيل";
             default: return tool;
         }
     }
@@ -226,6 +227,9 @@ public class Tools {
             arr.put(tool("open_settings", "إعدادات النظام.",
                     new JSONObject().put("screen", p("string", "accessibility/wifi/bluetooth/battery/sound/display/tts/notifications"))
                             .put("package", p("string", "حزمة معينة (اختياري)")), new String[]{"screen"}));
+            arr.put(tool("play_item", "يشغل أغنية/فيديو بالاسم ويتأكد إن التشغيل بدأ.",
+                    new JSONObject().put("query", p("string", "اسم الأغنية/العنصر"))
+                            .put("app", p("string", "التطبيق (اختياري)")), new String[]{"query"}));
             arr.put(tool("read_notifications", "آخر الإشعارات من أي تطبيق.",
                     new JSONObject().put("limit", p("integer", "1-30"))
                             .put("app", p("string", "فلترة باسم تطبيق")), null));
@@ -277,6 +281,7 @@ public class Tools {
             if ("open_settings".equals(name)) return openSettings(a.optString("screen", ""), a.optString("package", ""));
             if ("read_notifications".equals(name)) return readNotifications(a);
             if ("find_and_open".equals(name)) return findAndOpen(a);
+            if ("play_item".equals(name)) return playItem(a);
             if ("wait_for".equals(name)) return waitFor(a);
             if ("run_steps".equals(name)) return runSteps(a);
             return "أداة غير معروفة: " + name;
@@ -619,74 +624,159 @@ public class Tools {
     }
 
     /**
-     * روتين «دوّر وافتح»: خانة بحث → كتابة → نتايج → أقرب عنصر.
-     * ممنوع يدوس على حاجة من غير تطابق.
+     * البحث جوه التطبيق بترتيب واضح: خانة بحث ← أيقونة بحث ← قائمة ⋮ ← سحب لتحت.
+     * مفيش دوس على أي عنصر من غير هدف. بيرجع "OK:اسم" لو فتح نتيجة، أو رسالة فشل.
      */
+    private String searchAndOpen(RafiqAccessibilityService s, String query) {
+        int moreOpened = 0;
+        boolean swiped = false;
+        for (int step = 0; step < 8; step++) {
+            s.describeScreen();
+            UiScreen sc = s.toScreen();
+            SearchPlanner.Decision d = SearchPlanner.findSearch(sc, moreOpened, swiped);
+
+            if (d.step == SearchPlanner.STEP_NONE) {
+                String where = appLabelOf(sc.pkg);
+                MovementLog.add(act, "مفيش بحث في " + where);
+                return "مفيش خانة بحث ولا أيقونة بحث ولا بحث جوه قائمة ⋮ في " + where
+                        + ". مدوستش على أي عنصر تاني. قول للمستخدم كده واقترح يفتح شاشة البحث بإيده.";
+            }
+            if (d.step == SearchPlanner.STEP_TYPE) {
+                MovementLog.add(act, "خانة بحث: " + d.note);
+                s.clickIndex(d.index);
+                String q = query;
+                s.setTextOn(d.index, q);
+                s.submit();
+                SearchPlanner.Decision pick = waitForResult(s, q);
+                if (pick == null) {
+                    for (String alt : variants(query)) {
+                        if (alt.equals(q)) continue;
+                        // نقرا الشاشة من جديد قبل أي كتابة (مفيش ضغط على رقم عنصر قديم)
+                        s.describeScreen();
+                        SearchPlanner.Decision again = SearchPlanner.findSearch(s.toScreen(), 2, true);
+                        if (again.step != SearchPlanner.STEP_TYPE) break;
+                        s.clickIndex(again.index);
+                        s.setTextOn(again.index, alt);
+                        s.submit();
+                        pick = waitForResult(s, alt);
+                        if (pick != null) break;
+                    }
+                }
+                if (pick == null) {
+                    MovementLog.add(act, "بحث بدون نتيجة: " + query);
+                    return "بحثت عن \"" + query + "\" في " + appLabelOf(sc.pkg)
+                            + " ومفيش نتيجة ظاهرة. مدوستش على أي حاجة.";
+                }
+                String label = s.textOf(pick.index);
+                if (label == null || label.trim().isEmpty()) label = pick.note;
+                s.clickIndex(pick.index);
+                MovementLog.add(act, "بحث: " + query + " → " + label);
+                return "OK:" + label;
+            }
+            if (d.step == SearchPlanner.STEP_TAP_SEARCH) {
+                MovementLog.add(act, "دوس على بحث: " + d.note);
+                s.tapIndex(d.index);
+                sleepQuiet(450);
+                continue;
+            }
+            if (d.step == SearchPlanner.STEP_OPEN_MORE) {
+                // بنفتح القائمة بس عشان نلاقي جواها «بحث» — لو مفيش نقفلها
+                MovementLog.add(act, "فتح قائمة المزيد للبحث: " + d.note);
+                s.tapIndex(d.index);
+                moreOpened = 1;
+                sleepQuiet(450);
+                continue;
+            }
+            if (d.step == SearchPlanner.STEP_CLOSE_MENU) {
+                MovementLog.add(act, "قفل قائمة المزيد (مفيش بحث جواها)");
+                s.globalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK);
+                moreOpened = 2;
+                sleepQuiet(350);
+                continue;
+            }
+            if (d.step == SearchPlanner.STEP_SWIPE) {
+                MovementLog.add(act, "سحب لتحت للبحث");
+                s.swipe(540, 500, 540, 1400);
+                swiped = true;
+                sleepQuiet(450);
+            }
+        }
+        return "جربت ألاقي خانة البحث بكل الطرق (خانة، أيقونة، قائمة ⋮، سحب) ومنفعش. مش هدوس عشوائي.";
+    }
+
+    /** استنى نتيجة بحث جاهزة (حد أقصى 3.5 ثانية). */
+    private SearchPlanner.Decision waitForResult(RafiqAccessibilityService s, String q) {
+        long deadline = System.currentTimeMillis() + 3500;
+        while (System.currentTimeMillis() < deadline) {
+            sleepQuiet(120);
+            s.describeScreen();
+            UiScreen sc = s.toScreen();
+            SearchPlanner.Decision pick = SearchPlanner.pickResult(sc, q);
+            if (pick != null) return pick;
+        }
+        return null;
+    }
+
+    private void sleepQuiet(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException ignored) {
+        }
+    }
+
     private String findAndOpen(JSONObject a) {
         RafiqAccessibilityService s = acc();
         if (s == null) return noAcc();
         if (!prefs.actOnBehalf()) return gateMsg();
         String query = a.optString("query", "").trim();
         if (query.isEmpty()) return "محتاج كلمة بحث.";
+        String r = searchAndOpen(s, query);
+        if (r.startsWith("OK:")) return "فتحت «" + r.substring(3) + "» (نتيجة البحث عن \"" + query + "\").";
+        return r;
+    }
 
-        s.describeScreen();
-        int field = s.findSearchFieldIndex();
-        if (field < 0) return "مفيش خانة بحث على الشاشة. اقرا الشاشة، أو اطلب من المستخدم يفتح شاشة البحث.";
-        int fieldTop = s.boundsTopOf(field);
-
-        List<String> tries = variants(query);
-        List<String[]> lastCands = new ArrayList<>();
-
-        for (int i = 0; i < tries.size(); i++) {
-            String q = tries.get(i);
-            s.clickIndex(field);
-            s.setTextOn(field, q);
-            s.submit();
-            long deadline = System.currentTimeMillis() + 3500;
-            List<String[]> cands = new ArrayList<>();
-            while (System.currentTimeMillis() < deadline) {
-                s.describeScreen();
-                cands = s.clickableTexts(fieldTop);
-                if (!cands.isEmpty() && bestScoreOf(q, cands) > 0) break;
-                try {
-                    Thread.sleep(120);
-                } catch (InterruptedException e) {
-                    return "اتلغى البحث.";
-                }
+    /** يشغل أغنية/عنصر ويتأكد إن التشغيل بدأ فعلاً. */
+    private String playItem(JSONObject a) {
+        RafiqAccessibilityService s = acc();
+        if (s == null) return noAcc();
+        if (!prefs.actOnBehalf()) return gateMsg();
+        String q = a.optString("query", "").trim();
+        if (q.isEmpty()) return "محتاج اسم الأغنية أو العنصر.";
+        String app = a.optString("app", "").trim();
+        if (!app.isEmpty()) {
+            String cur = s.currentPackage();
+            if (!appLabelOf(cur).toLowerCase(Locale.ROOT).contains(app.toLowerCase(Locale.ROOT))) {
+                String opened = openApp(app);
+                MovementLog.add(act, "تجهيز التشغيل في " + app);
+                sleepQuiet(900);
+                if (opened.startsWith("مش لاقي")) return opened;
             }
-            lastCands = cands;
-            int bestIdx = -1;
-            int bestScore = 0;
-            String bestText = "";
-            for (String[] c : cands) {
-                int sc = score(q, c[1]);
-                if (sc > bestScore) {
-                    bestScore = sc;
-                    bestIdx = Integer.parseInt(c[0]);
-                    bestText = c[1];
-                }
-            }
-            if (bestScore > 0 && bestIdx >= 0) {
-                String r = s.clickIndex(bestIdx);
-                MovementLog.add(act, "بحث: " + q + " → " + bestText);
-                return "فتحت «" + bestText + "» (نتيجة البحث عن \"" + q + "\"). " + r;
-            }
-            MovementLog.add(act, "بحث بدون نتيجة: " + q);
         }
-
-        StringBuilder sb = new StringBuilder("مش لاقي \"" + query + "\" بعد " + tries.size() + " محاولات بحث. ");
-        if (!lastCands.isEmpty()) {
-            sb.append("أقرب اللي موجود على الشاشة: ");
-            int n = 0;
-            for (String[] c : lastCands) {
-                if (n++ >= 5) break;
-                sb.append(c[1]).append("، ");
-            }
-            sb.append("\nمدوستش على حاجة. اسأل المستخدم يختار.");
-        } else {
-            sb.append("ومفيش نتايج ظاهرة على الشاشة.");
+        String r = searchAndOpen(s, q);
+        if (!r.startsWith("OK:")) return r;
+        String label = r.substring(3);
+        int verdict = PlaybackCheck.UNKNOWN;
+        boolean shows = false;
+        long deadline = System.currentTimeMillis() + 3500;
+        while (System.currentTimeMillis() < deadline) {
+            sleepQuiet(150);
+            s.describeScreen();
+            UiScreen sc = s.toScreen();
+            verdict = PlaybackCheck.verdict(sc);
+            shows = PlaybackCheck.showsTrack(sc, q);
+            if (verdict == PlaybackCheck.PLAYING) break;
         }
-        return sb.toString();
+        if (verdict == PlaybackCheck.PLAYING) {
+            MovementLog.add(act, "بيشتغل: " + label);
+            return "بيشتغل ✓ — «" + label + "» شغالة دلوقتي (شفت علامة التشغيل على الشاشة).";
+        }
+        if (verdict == PlaybackCheck.PAUSED) {
+            MovementLog.add(act, "واقف: " + label);
+            return "فتحت «" + label + "» بس التشغيل واقف (شفت زرار تشغيل مش إيقاف). مش هقول إنها شغالة.";
+        }
+        MovementLog.add(act, "تشغيل غير مؤكد: " + label);
+        return "دوست على «" + label + "» بس مش متأكد إنها شغالة"
+                + (shows ? " (الاسم ظاهر على الشاشة، مفيش علامة تشغيل واضحة)." : " (الشاشة مش باينة إنها مشغل).");
     }
 
     private static int bestScoreOf(String q, List<String[]> cands) {
@@ -700,38 +790,12 @@ public class Tools {
 
     /** صياغات بديلة للبحث (زي ما هو، أول كلمتين، ومن غير «ال»). */
     public static List<String> variants(String query) {
-        List<String> out = new ArrayList<>();
-        String q = query == null ? "" : query.trim();
-        if (q.isEmpty()) return out;
-        out.add(q);
-        String[] parts = q.split("\\s+");
-        if (parts.length > 2) {
-            String two = parts[0] + " " + parts[1];
-            if (!out.contains(two)) out.add(two);
-        }
-        StringBuilder noAl = new StringBuilder();
-        for (String p : parts) {
-            String w = p.startsWith("ال") && p.length() > 3 ? p.substring(2) : p;
-            if (noAl.length() > 0) noAl.append(' ');
-            noAl.append(w);
-        }
-        if (!out.contains(noAl.toString())) out.add(noAl.toString());
-        return out;
+        return Text.variants(query);
     }
 
     /** تطابق نص نتيجة البحث مع الكلمة. */
     public static int score(String query, String candidate) {
-        String c = norm(candidate);
-        String q = norm(query);
-        if (c.isEmpty() || q.isEmpty()) return 0;
-        if (c.equals(q)) return 100;
-        int sc = 0;
-        if (c.startsWith(q)) sc += 10;
-        for (String w : q.split("\\s+")) {
-            if (w.length() < 2) continue;
-            if (c.contains(w)) sc += 5;
-        }
-        return sc;
+        return Text.score(query, candidate);
     }
 
     private String readNotifications(JSONObject a) {

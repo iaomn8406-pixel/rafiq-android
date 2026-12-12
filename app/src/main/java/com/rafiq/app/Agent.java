@@ -50,6 +50,10 @@ public class Agent {
     private int expectedSteps = 1;
     private int nudges;
     private boolean planMode;
+    private RepeatGuard guard = new RepeatGuard(2);
+    private String stopReason;
+    private String lastFail = "";
+    private RequestParser.Parsed parsed;
 
     public void cancel() {
         cancelled = true;
@@ -95,6 +99,10 @@ public class Agent {
                 + "- لو الشاشة مش معروفة اقراها بـread_screen قبل أي ضغط/كتابة، ولو الاسم مش متأكد استخدم find_and_open بدل type_text+click.\n"
                 + "- متقولش إنك عملت حاجة إلا لو نتيجة الأداة قالت كده. لو أداة فشلت قول السبب باختصار ومتكررش نفس المحاولة.\n"
                 + "- مفيش روت ولا كلمات سر ولا أوامر شل. ومفيش نوافذ تأكيد: نفّذ على طول.\n"
+                + "- افهم الجملة كلها كوحدة واحدة (عربي + إنجليزي): التطبيق + الفعل + اسم العنصر. لو جزء مش واضح قول «فهمت إنك عايز كذا، والجزء التاني مش واضح» واسأل سؤال واحد — متسيبش نص الطلب ومتنفذش نصه.\n"
+                + "- متدوسش على أي عنصر من غير هدف واضح. «More options» ميتفتحش إلا لو هنختار منه البحث.\n"
+                + "- نفس الخطوة لو فشلت مرتين: قف وقول إيه اللي واقف قدامك.\n"
+                + "- التشغيل: استخدم play_item. متقولش «شغالة» غير لو النتيجة فيها «بيشتغل ✓».\n"
                 + "- أي إرسال رسالة: استخدم send_message (بيكتب ويبعت ويتأكد). متقولش «اتبعتت» غير لو النتيجة فيها «اتبعتت ✓»؛ لو فيها «مش عارف أبعت» قول للمستخدم كده يبعت بإيده.\n"
                 + "الجهاز: أندرويد " + Build.VERSION.RELEASE + "، خدمة الوصول " + (acc ? "مفعّلة" : "مقفولة")
                 + (acc ? "" : " (لو محتاجها قول للمستخدم يفعّلها)") + ".";
@@ -107,6 +115,8 @@ public class Agent {
                 + "نفّذ كل خطوات الطلب بالترتيب. لو محتاج نتيجة أداة قبل اللي بعدها، ابعت خطوة واحدة بس واستنى النتيجة.\n"
                 + "نفس القواعد: نفّذ فعلاً، متدّعيش، سؤال واحد لو الطلب ناقص، ومفيش روت ولا كلمات سر.\n"
                 + "الإرسال بـsend_message، ومتقولش اتبعتت غير لو النتيجة فيها «اتبعتت ✓».\n"
+                + "التشغيل بـplay_item، ومتقولش شغالة غير لو النتيجة فيها «بيشتغل ✓».\n"
+                + "الجملة المخلوطة عربي/إنجليزي تتقرا كوحدة واحدة؛ لو جزء مش واضح اسأل سؤال واحد.\n"
                 + "الأدوات:\n" + Tools.compactSpec();
     }
 
@@ -120,6 +130,21 @@ public class Agent {
         l.onBusy(true);
         messages = new JSONArray();
         put(messages, "system", systemPrompt());
+        parsed = RequestParser.parse(userText);
+        if (parsed.found()) {
+            StringBuilder h = new StringBuilder("تحليل الطلب من الجهاز (مش من المستخدم): ");
+            if (!parsed.app.isEmpty()) h.append("التطبيق=").append(parsed.app).append("؛ ");
+            if (!parsed.action.isEmpty()) h.append("الفعل=").append(parsed.action).append("؛ ");
+            if (!parsed.item.isEmpty()) h.append("العنصر=").append(parsed.item).append("؛ ");
+            if (!parsed.unclear.isEmpty()) {
+                h.append("جزء مش واضح=\"").append(parsed.unclear).append("\" → لازم تقول «فهمت إنك عايز ")
+                        .append(parsed.understoodAr).append("، والجزء التاني «").append(parsed.unclear)
+                        .append("» مش واضح» وتسأل سؤال واحد قبل ما تنفذ.؛ ");
+            }
+            h.append("نفّذ الطلب كله، مش جزء منه.");
+            put(messages, "system", h.toString());
+            l.onProgress(parsed.understoodAr.isEmpty() ? "بشتغل…" : ("فهمت: " + parsed.understoodAr));
+        }
         JSONArray hist = new JSONArray(prefs.history());
         for (int i = 0; i < hist.length(); i++) messages.put(hist.getJSONObject(i));
         put(messages, "user", userText);
@@ -180,6 +205,10 @@ public class Agent {
                     maybeAttachShot(name, result);
                 }
                 emptyRetries = 0;
+                if (stopReason != null) {
+                    finalText = stopReason;
+                    break;
+                }
                 continue;
             }
 
@@ -281,12 +310,17 @@ public class Agent {
             if (name.isEmpty()) continue;
             JSONObject args = st.optJSONObject("args");
             if (args == null) args = new JSONObject();
-            toolSteps++;
-            l.onProgress(Tools.verbAr(name) + (expectedSteps > 1 ? " — خطوة " + toolSteps + " من " + expectedSteps : ""));
-            String result = tools.run(name, args);
-            l.onTool(name, result);
-            if (!looksFailure(result)) done.add(new String[]{name, result});
+            String result = runTool(name, args);
             res.append("- ").append(name).append(": ").append(trim(result, 500)).append('\n');
+            if (stopReason != null) {
+                try {
+                    put(messages, "assistant", rawText);
+                    put(messages, "user", "الخطوات اتوقفت: " + stopReason
+                            + "\nرد بـ{\"final\":\"<شرح قصير للمستخدم إيه اللي وقف وإيه اللي محتاجه>\"}");
+                } catch (JSONException ignored) {
+                }
+                return;
+            }
         }
         try {
             put(messages, "assistant", rawText);
@@ -319,11 +353,27 @@ public class Agent {
 
     /** بينفذ أداة واحدة ويرجع نتيجتها (من غير ما يضيف رسالة). */
     private String runTool(String name, JSONObject args) {
+        String sig = RepeatGuard.sig(name, args == null ? "{}" : args.toString());
+        if (guard.blocked(sig)) {
+            stopReason = "جربت «" + Tools.labelAr(name) + "» مرتين ومش نافع، فوقفت. "
+                    + "اللي واقف قدامي: آخر نتيجة كانت: " + trim(lastFail, 160);
+            MovementLog.add(act, "وقفت بعد فشلين متكررين: " + name);
+            return stopReason;
+        }
         toolSteps++;
         l.onProgress(Tools.verbAr(name) + (expectedSteps > 1 ? " — خطوة " + toolSteps + " من " + expectedSteps : ""));
         String result = tools.run(name, args);
         l.onTool(name, result);
-        if (!looksFailure(result)) done.add(new String[]{name, result});
+        if (looksFailure(result)) {
+            lastFail = result;
+            if (guard.fail(sig)) {
+                stopReason = "جربت «" + Tools.labelAr(name) + "» مرتين ومش نافع، فوقفت. "
+                        + "اللي واقف قدامي: " + trim(result, 160);
+            }
+        } else {
+            guard.ok(sig);
+            done.add(new String[]{name, result});
+        }
         return result;
     }
 

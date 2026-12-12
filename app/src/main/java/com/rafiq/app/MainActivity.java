@@ -79,6 +79,12 @@ public class MainActivity extends Activity {
                     @Override
                     public void run() {
                         updateStatus();
+                        // تنبيه الصوت العربي مرة واحدة عند الفتح، مش وسط مهمة
+                        if (!prefs.voiceHintShown() && !prefs.muted() && tts.ready() && !tts.arabicOk()) {
+                            prefs.setVoiceHintShown(true);
+                            voiceHintShown = true;
+                            addBubble(getString(R.string.no_arabic_voice), false);
+                        }
                     }
                 });
             }
@@ -409,10 +415,6 @@ public class MainActivity extends Activity {
                     @Override
                     public void run() {
                         addBubble(t, false);
-                        if (!prefs.muted() && tts.ready() && !tts.arabicOk() && !voiceHintShown) {
-                            voiceHintShown = true;
-                            addBubble(getString(R.string.no_arabic_voice), false);
-                        }
                     }
                 });
             }

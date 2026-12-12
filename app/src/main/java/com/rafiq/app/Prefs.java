@@ -107,6 +107,15 @@ public class Prefs {
     }
 
     /** «اسألني قبل ما تبعت لحد تاني» — مقفول افتراضيًا. */
+    /** تنبيه «مفيش صوت عربي» بيظهر مرة واحدة بس. */
+    public boolean voiceHintShown() {
+        return sp.getBoolean("voice_hint_shown", false);
+    }
+
+    public void setVoiceHintShown(boolean v) {
+        sp.edit().putBoolean("voice_hint_shown", v).apply();
+    }
+
     public boolean confirmBeforeSend() {
         return sp.getBoolean("confirm_before_send", false);
     }

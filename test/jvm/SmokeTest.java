@@ -249,6 +249,145 @@ public class SmokeTest {
         check(fallbackSink[0] == 1, "لو مفيش ستريم: الأداة اتنفذت من الرد الكامل");
         check(fr.toolCalls != null && fr.toolCalls.length() == 1, "الرد الكامل رجع tool_call");
 
+        // ---------- فهم الطلب كوحدة واحدة
+        com.rafiq.app.RequestParser.Parsed p1 = com.rafiq.app.RequestParser.parse(
+                "ادخل لـ samsung music واعمل الجهاز عشان اغني after party");
+        check(p1.app.toLowerCase().contains("samsung music"), "التطبيق اتقرا: " + p1.app);
+        check(com.rafiq.app.RequestParser.PLAY.equals(p1.action), "الفعل تشغيل: " + p1.action);
+        check("after party".equals(p1.item), "اسم الأغنية اتقرا: " + p1.item);
+        check(p1.unclear.contains("اعمل"), "الجزء المش مفهوم اتفصل: " + p1.unclear);
+        check(p1.needsQuestion(), "لازم يسأل سؤال واحد");
+        check(p1.understoodAr.contains("after party"), "صياغة الفهم: " + p1.understoodAr);
+
+        com.rafiq.app.RequestParser.Parsed p2 = com.rafiq.app.RequestParser.parse(
+                "شغل أغنية بعد الفرح على سبوتيفاي");
+        check(p2.app.contains("سبوتيفاي"), "تطبيق عربي: " + p2.app);
+        check(com.rafiq.app.RequestParser.PLAY.equals(p2.action), "فعل عربي = تشغيل");
+        check(p2.item.contains("بعد الفرح"), "اسم الأغنية العربي: " + p2.item);
+        check(!p2.needsQuestion(), "طلب واضح ميسألش: " + p2.unclear);
+
+        com.rafiq.app.RequestParser.Parsed p3 = com.rafiq.app.RequestParser.parse("افتح يوتيوب");
+        check(p3.app.contains("يوتيوب") || p3.app.toLowerCase().contains("youtube"), "فتح تطبيق: " + p3.app);
+        check(!p3.needsQuestion(), "طلب بسيط ميسألش");
+
+        com.rafiq.app.RequestParser.Parsed p4 = com.rafiq.app.RequestParser.parse("ابعت رسالة لماما");
+        check(com.rafiq.app.RequestParser.SEND.equals(p4.action), "فعل إرسال");
+        check(!p4.needsQuestion(), "إرسال واضح ميسألش: " + p4.unclear);
+
+        // ---------- خطة البحث جوه التطبيق
+        com.rafiq.app.UiScreen scr = new com.rafiq.app.UiScreen();
+        com.rafiq.app.UiNode top = new com.rafiq.app.UiNode(1);
+        top.text = "Samsung Music";
+        top.top = 10;
+        scr.add(top);
+        com.rafiq.app.SearchPlanner.Decision d0 = com.rafiq.app.SearchPlanner.findSearch(scr, 0, false);
+        check(d0.step == com.rafiq.app.SearchPlanner.STEP_NONE || d0.step == com.rafiq.app.SearchPlanner.STEP_SWIPE,
+                "شاشة من غير بحث: مش بندوس عشوائي (" + d0.step + ")");
+
+        com.rafiq.app.UiNode field = new com.rafiq.app.UiNode(2);
+        field.editable = true;
+        field.desc = "ابحث في المكتبة";
+        field.top = 60;
+        scr.add(field);
+        com.rafiq.app.SearchPlanner.Decision d1 = com.rafiq.app.SearchPlanner.findSearch(scr, 0, false);
+        check(d1.step == com.rafiq.app.SearchPlanner.STEP_TYPE && d1.index == 2,
+                "خانة بحث ظاهرة → نكتب فيها (" + d1.step + ")");
+
+        com.rafiq.app.UiScreen scr2 = new com.rafiq.app.UiScreen();
+        com.rafiq.app.UiNode icon = new com.rafiq.app.UiNode(3);
+        icon.clickable = true;
+        icon.desc = "Search";
+        icon.top = 30;
+        scr2.add(icon);
+        com.rafiq.app.SearchPlanner.Decision d2 = com.rafiq.app.SearchPlanner.findSearch(scr2, 0, false);
+        check(d2.step == com.rafiq.app.SearchPlanner.STEP_TAP_SEARCH && d2.index == 3,
+                "أيقونة بحث → ندوسها (" + d2.step + ")");
+
+        com.rafiq.app.UiScreen scr3 = new com.rafiq.app.UiScreen();
+        com.rafiq.app.UiNode more = new com.rafiq.app.UiNode(4);
+        more.clickable = true;
+        more.desc = "More options";
+        more.top = 30;
+        scr3.add(more);
+        com.rafiq.app.SearchPlanner.Decision d3 = com.rafiq.app.SearchPlanner.findSearch(scr3, 0, false);
+        check(d3.step == com.rafiq.app.SearchPlanner.STEP_OPEN_MORE && d3.index == 4,
+                "قائمة ⋮ → بنفتحها بس للبحث (" + d3.step + ")");
+        com.rafiq.app.UiNode menuSearch = new com.rafiq.app.UiNode(5);
+        menuSearch.clickable = true;
+        menuSearch.text = "Search";
+        menuSearch.top = 200;
+        scr3.add(menuSearch);
+        com.rafiq.app.SearchPlanner.Decision d4 = com.rafiq.app.SearchPlanner.findSearch(scr3, 1, false);
+        check(d4.step == com.rafiq.app.SearchPlanner.STEP_TAP_SEARCH && d4.index == 5,
+                "جوه القائمة فيه بحث → بنختاره (" + d4.step + ")");
+        com.rafiq.app.UiScreen scr4 = new com.rafiq.app.UiScreen();
+        com.rafiq.app.UiNode more2 = new com.rafiq.app.UiNode(6);
+        more2.clickable = true;
+        more2.desc = "More options";
+        more2.top = 30;
+        scr4.add(more2);
+        com.rafiq.app.SearchPlanner.Decision d5 = com.rafiq.app.SearchPlanner.findSearch(scr4, 1, false);
+        check(d5.step == com.rafiq.app.SearchPlanner.STEP_CLOSE_MENU,
+                "قائمة من غير بحث → بنقفلها (" + d5.step + ")");
+        com.rafiq.app.SearchPlanner.Decision d6 = com.rafiq.app.SearchPlanner.findSearch(scr4, 2, false);
+        check(d6.step == com.rafiq.app.SearchPlanner.STEP_SWIPE, "بعد كده سحب لتحت (" + d6.step + ")");
+        com.rafiq.app.SearchPlanner.Decision d7 = com.rafiq.app.SearchPlanner.findSearch(scr4, 2, true);
+        check(d7.step == com.rafiq.app.SearchPlanner.STEP_NONE, "مفيش بحث خالص → نقول كده (" + d7.step + ")");
+
+        // نتيجة البحث: أول نتيجة تحت الخانة
+        com.rafiq.app.UiScreen res = new com.rafiq.app.UiScreen();
+        com.rafiq.app.UiNode f2 = new com.rafiq.app.UiNode(10);
+        f2.editable = true;
+        f2.desc = "Search";
+        f2.top = 50;
+        res.add(f2);
+        com.rafiq.app.UiNode chip = new com.rafiq.app.UiNode(11);
+        chip.clickable = true;
+        chip.text = "Songs";
+        chip.top = 80;
+        res.add(chip);
+        com.rafiq.app.UiNode song = new com.rafiq.app.UiNode(12);
+        song.clickable = true;
+        song.text = "After Party";
+        song.top = 200;
+        res.add(song);
+        com.rafiq.app.SearchPlanner.Decision pick = com.rafiq.app.SearchPlanner.pickResult(res, "after party");
+        check(pick != null && pick.index == 12, "اختار النتيجة المطابقة: " + (pick == null ? "null" : pick.note));
+
+        // ---------- التحقق من التشغيل
+        com.rafiq.app.UiScreen playing = new com.rafiq.app.UiScreen();
+        com.rafiq.app.UiNode pauseBtn = new com.rafiq.app.UiNode(20);
+        pauseBtn.clickable = true;
+        pauseBtn.desc = "Pause";
+        playing.add(pauseBtn);
+        com.rafiq.app.UiNode title = new com.rafiq.app.UiNode(21);
+        title.text = "After Party";
+        playing.add(title);
+        check(com.rafiq.app.PlaybackCheck.verdict(playing) == com.rafiq.app.PlaybackCheck.PLAYING,
+                "علامة الإيقاف المؤقت = بيشتغل");
+        check(com.rafiq.app.PlaybackCheck.showsTrack(playing, "after party"), "الاسم ظاهر على الشاشة");
+
+        com.rafiq.app.UiScreen paused = new com.rafiq.app.UiScreen();
+        com.rafiq.app.UiNode playBtn = new com.rafiq.app.UiNode(22);
+        playBtn.clickable = true;
+        playBtn.desc = "Play";
+        paused.add(playBtn);
+        check(com.rafiq.app.PlaybackCheck.verdict(paused) == com.rafiq.app.PlaybackCheck.PAUSED,
+                "زرار تشغيل = واقف");
+        check(com.rafiq.app.PlaybackCheck.verdict(new com.rafiq.app.UiScreen())
+                == com.rafiq.app.PlaybackCheck.UNKNOWN, "شاشة فاضية = مش معروف");
+
+        // ---------- مفيش تكرار لنفس المحاولة الفاشلة
+        com.rafiq.app.RepeatGuard g = new com.rafiq.app.RepeatGuard(2);
+        String sig = com.rafiq.app.RepeatGuard.sig("click", "{\"text\":\"More options\"}");
+        check(!g.fail(sig), "أول فشل: لسه بنجرب");
+        check(g.fail(sig), "تاني فشل: وقف");
+        check(g.blocked(sig), "الخطوة بقت ممنوعة");
+        check(!g.blocked(com.rafiq.app.RepeatGuard.sig("click", "{\"text\":\"Search\"}")),
+                "خطوة تانية مش ممنوعة");
+        g.ok(sig);
+        check(!g.blocked(sig), "نجاح بيمسح الفشل");
+
         server.stop(0);
         System.out.println(fails == 0 ? "== ALL PASS" : ("== FAILS: " + fails));
         if (fails > 0) System.exit(1);

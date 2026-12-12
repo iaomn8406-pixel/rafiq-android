@@ -231,6 +231,27 @@ public class RafiqAccessibilityService extends AccessibilityService {
         return best;
     }
 
+    /** الشاشة الحالية كعناصر بسيطة (للمنطق النقي: التخطيط والتحقق). */
+    public UiScreen toScreen() {
+        if (snapshot.isEmpty()) describeScreen();
+        UiScreen sc = new UiScreen();
+        sc.pkg = currentPackage();
+        for (NodeRef r : snapshot) {
+            UiNode n = new UiNode(r.index);
+            n.text = r.text == null ? "" : r.text;
+            n.desc = r.desc == null ? "" : r.desc;
+            n.viewId = r.viewId == null ? "" : r.viewId;
+            n.cls = r.cls == null ? "" : r.cls;
+            n.clickable = r.clickable;
+            n.editable = r.editable;
+            n.top = r.bounds == null ? 0 : r.bounds.top;
+            n.bottom = r.bounds == null ? 0 : r.bounds.bottom;
+            n.scrollable = r.cls != null && r.cls.contains("Scroll");
+            sc.add(n);
+        }
+        return sc;
+    }
+
     public int boundsTopOf(int index) {
         if (index < 0 || index >= snapshot.size()) return 0;
         NodeRef r = snapshot.get(index);

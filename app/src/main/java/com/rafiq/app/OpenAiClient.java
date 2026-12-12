@@ -335,6 +335,32 @@ public class OpenAiClient {
         }
     }
 
+    /** فحص سريع: السيرفر بيرد على /models؟ بيرجع null لو تمام، أو سبب الفشل. */
+    public static String ping(String baseUrl, String key) {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(trimSlash(baseUrl) + "/models").openConnection();
+            c.setRequestMethod("GET");
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(8000);
+            if (key != null && !key.trim().isEmpty()) {
+                c.setRequestProperty("Authorization", "Bearer " + key);
+            }
+            int code = c.getResponseCode();
+            String body = readAll(code >= 400 ? c.getErrorStream() : c.getInputStream());
+            lastStatus = code;
+            if (code >= 400) return errorFor(code, body);
+            return null;
+        } catch (Exception e) {
+            return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+        } finally {
+            try {
+                if (c != null) c.disconnect();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
     /** تسخين الاتصال (DNS + TCP + TLS) قبل أول طلب. */
     public static void preconnect(final String baseUrl, final String key) {
         new Thread(new Runnable() {

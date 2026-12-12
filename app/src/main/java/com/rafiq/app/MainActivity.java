@@ -55,6 +55,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         setContentView(R.layout.activity_main);
+        promptFromIntent(getIntent());
 
         prefs = new Prefs(this);
         chat = (LinearLayout) findViewById(R.id.chat);
@@ -171,13 +172,6 @@ public class MainActivity extends Activity {
             }
         }
         handleIntent(getIntent());
-    }
-
-    @Override
-    protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        setIntent(intent);
-        handleIntent(intent);
     }
 
     /** لو اتفتح كمساعد (ضغط مطول على الهوم) أو من البالونة/الزرار: يسمع على طول. */
@@ -396,6 +390,29 @@ public class MainActivity extends Activity {
                 if (logOpen) refreshLog();
             }
         });
+    }
+
+    /** سيناريو جاي من شاشة فحص القدرات: بنكتبه ونبعته لوحده. */
+    private void promptFromIntent(Intent intent) {
+        if (intent == null) return;
+        final String p = intent.getStringExtra(CapabilitiesActivity.EXTRA_PROMPT);
+        if (p == null || p.trim().isEmpty()) return;
+        intent.removeExtra(CapabilitiesActivity.EXTRA_PROMPT);
+        input.setText(p);
+        ui.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                send();
+            }
+        }, 400);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIntent(intent);
+        promptFromIntent(intent);
     }
 
     private void send() {

@@ -43,6 +43,26 @@ public class Diag {
         }
     }
 
+    /** خطوة أداة: الاسم + نجحت/فشلت + الزمن + الخطأ. */
+    public static void step(Context c, String tool, boolean ok, long ms, String err) {
+        try {
+            SharedPreferences p = sp(c);
+            JSONArray arr = new JSONArray(p.getString(KEY, "[]"));
+            JSONObject o = new JSONObject();
+            o.put("t", new SimpleDateFormat("dd/MM HH:mm:ss", Locale.US).format(new Date()));
+            o.put("model", "أداة:" + tool);
+            o.put("status", ok ? 200 : 500);
+            o.put("ms", ms);
+            if (err != null && !err.isEmpty()) o.put("err", cut(err, 200));
+            arr.put(o);
+            JSONArray out = new JSONArray();
+            int start = Math.max(0, arr.length() - MAX);
+            for (int i = start; i < arr.length(); i++) out.put(arr.getJSONObject(i));
+            p.edit().putString(KEY, out.toString()).apply();
+        } catch (Exception ignored) {
+        }
+    }
+
     private static String cut(String s, int n) {
         String v = s.replace('\n', ' ').trim();
         return v.length() <= n ? v : v.substring(0, n) + "…";

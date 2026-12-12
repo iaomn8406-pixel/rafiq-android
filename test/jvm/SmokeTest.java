@@ -388,6 +388,48 @@ public class SmokeTest {
         g.ok(sig);
         check(!g.blocked(sig), "نجاح بيمسح الفشل");
 
+        // ---------- كل أداة في المخطط ليها قدرة مسجلة (مراجعة التغطية)
+        int unmapped = 0;
+        StringBuilder unmappedNames = new StringBuilder();
+        for (int i = 0; i < tools.length(); i++) {
+            String nm = tools.getJSONObject(i).getJSONObject("function").getString("name");
+            String capId = com.rafiq.app.Capabilities.capIdForTool(nm);
+            if (capId == null || com.rafiq.app.Capabilities.byId(capId) == null) {
+                unmapped++;
+                unmappedNames.append(nm).append(' ');
+            }
+        }
+        check(unmapped == 0, "كل أداة ليها قدرة مسجلة (" + tools.length() + " أداة) ناقص: " + unmappedNames);
+        check(com.rafiq.app.Capabilities.count() >= tools.length(),
+                "عدد القدرات " + com.rafiq.app.Capabilities.count());
+        check(com.rafiq.app.Capabilities.selfCheckable().size() >= 8,
+                "قدرات بتتفحص لوحدها: " + com.rafiq.app.Capabilities.selfCheckable().size());
+
+        // ---------- التحقق من إن الحركة عملت حاجة
+        com.rafiq.app.UiScreen a1 = new com.rafiq.app.UiScreen();
+        a1.pkg = "com.whatsapp";
+        com.rafiq.app.UiNode n1 = new com.rafiq.app.UiNode(1);
+        n1.text = "المحادثات";
+        a1.add(n1);
+        com.rafiq.app.UiScreen a2 = new com.rafiq.app.UiScreen();
+        a2.pkg = "com.whatsapp";
+        com.rafiq.app.UiNode n2 = new com.rafiq.app.UiNode(1);
+        n2.text = "أحمد";
+        a2.add(n2);
+        check(com.rafiq.app.Verify.changed(a1, a2), "الشاشة اتغيرت = تأكيد");
+        check(!com.rafiq.app.Verify.changed(a1, a1), "نفس الشاشة = مش متأكد");
+        check(com.rafiq.app.Verify.inForeground(a1, "com.whatsapp"), "الحزمة قدامنا");
+        check(!com.rafiq.app.Verify.inForeground(a1, "com.android.settings"), "حزمة تانية مش قدامنا");
+        check(com.rafiq.app.Verify.hasText(a2, "أحمد"), "النص ظاهر");
+        check(!com.rafiq.app.Verify.hasText(a2, "محمد"), "نص مش موجود");
+        com.rafiq.app.UiScreen a3 = new com.rafiq.app.UiScreen();
+        com.rafiq.app.UiNode ed = new com.rafiq.app.UiNode(2);
+        ed.editable = true;
+        ed.text = "أنا جاي";
+        a3.add(ed);
+        check(com.rafiq.app.Verify.fieldHas(a3, "أنا جاي"), "النص وصل للخانة");
+        check(!com.rafiq.app.Verify.fieldHas(a3, "حاجة تانية"), "نص تاني مش في الخانة");
+
         server.stop(0);
         System.out.println(fails == 0 ? "== ALL PASS" : ("== FAILS: " + fails));
         if (fails > 0) System.exit(1);

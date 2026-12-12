@@ -270,8 +270,10 @@ public class Tools {
             if ("clipboard_get".equals(name)) return clipGet();
             if ("clipboard_set".equals(name)) return clipSet(a.optString("text", ""));
             if ("speak".equals(name)) {
-                tts.speak(a.optString("text", ""));
-                return "نطقت النص.";
+                String txt = a.optString("text", "");
+                if (!tts.ready()) return "محرك الصوت مش جاهز، فمفيش نطق.";
+                tts.speak(txt);
+                return "بعتت النص لمحرك الصوت (" + txt.length() + " حرف) — مش متأكد إنك سمعته.";
             }
             if ("device_info".equals(name)) return deviceInfo();
             if ("set_timer".equals(name)) return setTimer(a.optDouble("minutes", 0), a.optString("label", "مؤقت"));
@@ -358,7 +360,18 @@ public class Tools {
         li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         act.startActivity(li);
         MovementLog.add(act, "فتح تطبيق: " + best[0]);
-        return "فتحت " + best[0] + " (" + best[1] + ")";
+        RafiqAccessibilityService s = acc();
+        if (s == null) return "طلبت فتح " + best[0] + " (" + best[1] + ") بس خدمة الوصول مقفولة، فمش متأكد إنه فتح.";
+        long deadline = System.currentTimeMillis() + 3000;
+        while (System.currentTimeMillis() < deadline) {
+            sleepQuiet(150);
+            s.describeScreen();
+            if (Verify.inForeground(s.toScreen(), best[1])) {
+                return "فتحت " + best[0] + " ✓ (" + best[1] + ")";
+            }
+        }
+        String now = s.currentPackage();
+        return "طلبت فتح " + best[0] + " (" + best[1] + ") بس اللي قدامنا دلوقتي " + now + " — مش متأكد إنه فتح.";
     }
 
     private String listApps(String filter) {
@@ -381,15 +394,42 @@ public class Tools {
         if (!u.startsWith("http://") && !u.startsWith("https://")) u = "https://" + u;
         Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(u));
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        act.startActivity(i);
+        UiScreen before = snap();
+        try {
+            act.startActivity(i);
+        } catch (Exception e) {
+            return "مفيش تطبيق يفتح اللينك ده: " + e.getMessage();
+        }
         MovementLog.add(act, "فتح لينك: " + u);
-        return "فتحت اللينك: " + u;
+        return confirmChanged(before, 2500, "فتحت اللينك ✓: " + u,
+                "طلبت فتح اللينك بس الشاشة مغيرتش — مش متأكد: " + u);
     }
 
     // ---------------------------------------------------------- screen work
 
     private RafiqAccessibilityService acc() {
         return RafiqAccessibilityService.INSTANCE;
+    }
+
+    /** بيتأكد إن الشاشة اتغيرت، وبيرجع رسالة صادقة (مش «تم» على العميان). */
+    private String confirmChanged(UiScreen before, int waitMs, String okMsg, String unsureMsg) {
+        RafiqAccessibilityService s = acc();
+        if (s == null) return unsureMsg;
+        long deadline = System.currentTimeMillis() + waitMs;
+        while (System.currentTimeMillis() < deadline) {
+            sleepQuiet(120);
+            s.describeScreen();
+            if (Verify.changed(before, s.toScreen())) return okMsg;
+        }
+        return unsureMsg;
+    }
+
+    /** بصمة الشاشة الحالية قبل أي حركة. */
+    private UiScreen snap() {
+        RafiqAccessibilityService s = acc();
+        if (s == null) return null;
+        s.describeScreen();
+        return s.toScreen();
     }
 
     private String noAcc() {
@@ -414,16 +454,21 @@ public class Tools {
         if (looksLikeSend(target) && prefs.confirmBeforeSend() && !a.optBoolean("confirm", false)) {
             return askBeforeSend(target);
         }
+        UiScreen before = s.toScreen();
         if (!text.isEmpty()) {
             String r = s.clickText(text);
             MovementLog.add(act, "ضغط على نص: " + text);
-            return r;
+            if (r.contains("مش لاقي") || r.contains("مش قادر")) return r;
+            return confirmChanged(before, 1500, "دوست على \"" + text + "\" ✓ (الشاشة اتغيرت)",
+                    "دوست على \"" + text + "\" بس الشاشة مغيرتش — مش متأكد إنه اتنفذ");
         }
         if (!a.has("index")) return "محتاج index من read_screen أو text.";
         String r = s.clickIndex(idx);
         MovementLog.add(act, "ضغط على عنصر #" + idx);
         if (looksLikeSend(target)) lastTyped = "";
-        return r;
+        if (r.contains("مش")) return r;
+        return confirmChanged(before, 1500, "دوست على عنصر #" + idx + " ✓ (الشاشة اتغيرت)",
+                "دوست على عنصر #" + idx + " بس الشاشة مغيرتش — مش متأكد إنه اتنفذ");
     }
 
     private String typeText(JSONObject a) {
@@ -437,6 +482,16 @@ public class Tools {
         String r = s.typeText(text);
         lastTyped = text;
         MovementLog.add(act, "كتابة نص (" + text.length() + " حرف)");
+        if (!r.contains("مش")) {
+            boolean ok = false;
+            long deadline = System.currentTimeMillis() + 1200;
+            while (System.currentTimeMillis() < deadline && !ok) {
+                sleepQuiet(100);
+                s.describeScreen();
+                ok = Verify.fieldHas(s.toScreen(), text);
+            }
+            r = ok ? "كتبت النص ✓ (اتأكدت إنه في الخانة)" : "بعتت الكتابة بس مش متأكد إن النص وصل للخانة";
+        }
         if (a.optBoolean("submit", false)) {
             r += " | " + pressSendAndVerify(s, text);
             lastTyped = "";
@@ -819,18 +874,24 @@ public class Tools {
         else if (k.equals("recents")) action = android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS;
         else if (k.equals("notifications")) action = android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS;
         else return "زرار غير معروف: " + key;
+        UiScreen before = s.toScreen();
         String r = s.globalAction(action);
         MovementLog.add(act, "زرار: " + k);
-        return r;
+        if (r.contains("مش")) return r;
+        return confirmChanged(before, 1500, "نفذت زرار «" + k + "» ✓ (الشاشة اتغيرت)",
+                "طلبت زرار «" + k + "» بس الشاشة مغيرتش — مش متأكد");
     }
 
     private String scroll(String dir) {
         RafiqAccessibilityService s = acc();
         if (s == null) return noAcc();
         boolean down = !"up".equalsIgnoreCase(dir);
+        UiScreen before = s.toScreen();
         String r = s.scroll(down);
         MovementLog.add(act, "سكرول " + (down ? "لتحت" : "لفوق"));
-        return r;
+        if (r.contains("مش")) return r;
+        return confirmChanged(before, 1200, "عملت سكرول " + (down ? "لتحت" : "لفوق") + " ✓ (المحتوى اتغير)",
+                "عملت سكرول بس المحتوى مغيرش — يمكن الشاشة خلصت");
     }
 
     private String screenshot() {
@@ -840,7 +901,8 @@ public class Tools {
             File dir = new File(act.getCacheDir(), "shots");
             File f = s.screenshot(dir);
             MovementLog.add(act, "تصوير الشاشة");
-            return "صوّرت الشاشة: " + f.getAbsolutePath() + " (" + (f.length() / 1024) + "KB)";
+            if (f == null || f.length() == 0) return "التصوير رجع ملف فاضي — مش متأكد إنه نجح.";
+            return "صوّرت الشاشة ✓: " + f.getAbsolutePath() + " (" + (f.length() / 1024) + "KB)";
         } catch (Exception e) {
             return "التصوير فشل: " + e.getMessage();
         }
@@ -900,7 +962,9 @@ public class Tools {
             }
         }, false);
         MovementLog.add(act, "نسخ للكليبورد");
-        return Boolean.TRUE.equals(ok) ? "نسخت النص في الكليبورد." : "مش قادر أوصل للكليبورد.";
+        if (!Boolean.TRUE.equals(ok)) return "مش قادر أوصل للكليبورد.";
+        String back = clipGet();
+        return back.contains(text) ? "نسخت النص ✓ (اتأكدت من الكليبورد)" : "نسخت النص بس مش متأكد إنه اتخزن.";
     }
 
     private String deviceInfo() {
@@ -961,8 +1025,10 @@ public class Tools {
         else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
         saveTimer(id, label, at);
         MovementLog.add(act, "مؤقت: " + label + " بعد " + minutes + " دقيقة");
-        return "ظبطت مؤقت \"" + label + "\" بعد " + (minutes < 1 ? (int) (minutes * 60) + " ثانية" : (int) minutes + " دقيقة")
-                + " (رقمه " + id + ").";
+        boolean saved = prefs.timers().contains("\"id\":" + id);
+        String msg = "مؤقت \"" + label + "\" بعد " + (minutes < 1 ? (int) (minutes * 60) + " ثانية" : (int) minutes + " دقيقة")
+                + " (رقمه " + id + ")";
+        return saved ? ("ظبطت " + msg + " ✓ (متسجل عندي)") : ("بعتت أمر المؤقت " + msg + " بس مش متأكد إنه اتسجل.");
     }
 
     private void saveTimer(int id, String label, long at) {
@@ -1020,6 +1086,8 @@ public class Tools {
             }
             prefs.setTimers(out.toString());
             MovementLog.add(act, "إلغاء مؤقت #" + id);
+            boolean gone = !prefs.timers().contains("\"id\":" + id);
+            if (found && gone) return "اتلغى المؤقت #" + id + " ✓ (شلت من القايمة).";
             return found ? "لغيت المؤقت #" + id : "مفيش مؤقت بالرقم ده.";
         } catch (Exception e) {
             return "مش قادر ألغي المؤقت.";
@@ -1060,8 +1128,25 @@ public class Tools {
         else if (s.equals("notifications")) i = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
         else i = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        act.startActivity(i);
+        UiScreen before = snap();
+        try {
+            act.startActivity(i);
+        } catch (Exception e) {
+            return "مش قادر أفتح الشاشة دي: " + e.getMessage();
+        }
         MovementLog.add(act, "فتح إعدادات: " + (pkg.isEmpty() ? s : pkg));
-        return "فتحت إعدادات " + (pkg.isEmpty() ? screen : pkg) + ".";
+        RafiqAccessibilityService acc = acc();
+        String where = (pkg.isEmpty() ? screen : pkg);
+        if (acc == null) return "طلبت فتح إعدادات " + where + " بس خدمة الوصول مقفولة، فمش متأكد.";
+        long deadline = System.currentTimeMillis() + 3000;
+        while (System.currentTimeMillis() < deadline) {
+            sleepQuiet(150);
+            acc.describeScreen();
+            UiScreen now = acc.toScreen();
+            if (now.pkg != null && now.pkg.contains("settings")) {
+                return "فتحت إعدادات " + where + " ✓ (" + now.pkg + ")";
+            }
+        }
+        return confirmChanged(before, 400, "فتحت إعدادات " + where + " ✓", "طلبت فتح إعدادات " + where + " بس مش متأكد إنها فتحت.");
     }
 }

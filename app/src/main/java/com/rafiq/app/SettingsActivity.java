@@ -283,6 +283,12 @@ public class SettingsActivity extends Activity {
             }
         });
 
+        findViewById(R.id.btnCaps).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(SettingsActivity.this, CapabilitiesActivity.class));
+            }
+        });
         findViewById(R.id.btnDiag).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {

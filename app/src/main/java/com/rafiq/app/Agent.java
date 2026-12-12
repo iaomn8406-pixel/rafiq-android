@@ -362,7 +362,12 @@ public class Agent {
         }
         toolSteps++;
         l.onProgress(Tools.verbAr(name) + (expectedSteps > 1 ? " — خطوة " + toolSteps + " من " + expectedSteps : ""));
+        long t0 = System.currentTimeMillis();
         String result = tools.run(name, args);
+        long ms = System.currentTimeMillis() - t0;
+        boolean okStep = !looksFailure(result);
+        Diag.step(act, name, okStep, ms, okStep ? "" : result);
+        MovementLog.add(act, (okStep ? "✓ " : "✗ ") + name + " " + ms + "ms");
         l.onTool(name, result);
         if (looksFailure(result)) {
             lastFail = result;

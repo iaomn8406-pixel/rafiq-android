@@ -28,20 +28,44 @@ jobs:
           unzip -q "$RUNNER_TEMP/pf.zip" -d "$SDK"
           echo "ANDROID_SDK=$SDK" >> "$GITHUB_ENV"
 
-      # التوقيع اختياري: لو الـSecrets موجودة بيطلع APK موقّع، غير كده بيطلع unsigned.
-      - name: Build APK
+      # التوقيع من أسرار الريبو (Settings ← Secrets and variables ← Actions):
+      #   KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD
+      - name: Build signed APK
         env:
-          RAFIQ_KEYSTORE_B64: ${{ secrets.RAFIQ_KEYSTORE_B64 }}
-          RAFIQ_KS_PASS: ${{ secrets.RAFIQ_KS_PASS }}
-          RAFIQ_KS_ALIAS: ${{ secrets.RAFIQ_KS_ALIAS }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          set -e
           chmod +x build-apk.sh
-          if [ -n "${RAFIQ_KEYSTORE_B64:-}" ]; then
-            mkdir -p "$RUNNER_TEMP/signing"
-            printf '%s' "$RAFIQ_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/signing/rafiq.jks"
-            export RAFIQ_KEYSTORE="$RUNNER_TEMP/signing/rafiq.jks"
+          if [ -z "${KEYSTORE_BASE64:-}" ] || [ -z "${KEYSTORE_PASSWORD:-}" ]; then
+            echo "::error::أسرار التوقيع ناقصة (KEYSTORE_BASE64 / KEYSTORE_PASSWORD). شوف SIGNING.md"
+            exit 1
           fi
+          mkdir -p "$RUNNER_TEMP/signing"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/signing/rafiq.jks"
+          export RAFIQ_KEYSTORE="$RUNNER_TEMP/signing/rafiq.jks"
+          export RAFIQ_KS_PASS="$KEYSTORE_PASSWORD"
+          export RAFIQ_KS_ALIAS="${KEY_ALIAS:-rafiq}"
+          export RAFIQ_KEY_PASS="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
           ./build-apk.sh
+
+      # نتأكد إن اللي اتوقّع هو نفس مفتاح الإصدار (بصمة SHA-256 معروفة)
+      - name: Verify signature matches the release key
+        run: |
+          set -e
+          APKSIGNER="$(find "$ANDROID_SDK" -maxdepth 2 -name apksigner -type f | head -1)"
+          APK="$(ls dist/*.apk | head -1)"
+          echo "APK: $APK"
+          "$APKSIGNER" verify --print-certs "$APK" | tee /tmp/certs.txt
+          DIGEST="$(grep -m1 "SHA-256 digest" /tmp/certs.txt | awk '{print $NF}')"
+          EXPECTED="6dae15d2fb128e3a92c58dbb0b4d0f45039d4571277d8363dd21b19f844e9a7e"
+          if [ "$DIGEST" != "$EXPECTED" ]; then
+            echo "::error::الـAPK اتوقّع بمفتاح تاني ($DIGEST) — لازم نفس مفتاح الإصدار"
+            exit 1
+          fi
+          echo "التوقيع مطابق لمفتاح الإصدار ✓"
 
       - uses: actions/upload-artifact@v4
         with:

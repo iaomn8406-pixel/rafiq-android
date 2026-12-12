@@ -14,6 +14,7 @@ OUT="$ROOT/dist"
 #   لو مش موجودين، البناء يطلع APK مش موقّع (لازم توقّعه قبل التثبيت).
 KS="${RAFIQ_KEYSTORE:-}"
 KSPASS="${RAFIQ_KS_PASS:-}"
+KSPASS_KEY="${RAFIQ_KEY_PASS:-${RAFIQ_KS_PASS:-}}"
 KS_ALIAS="${RAFIQ_KS_ALIAS:-rafiq}"
 VERSION_NAME="${VERSION_NAME:-0.9.0}"
 VERSION_CODE="${VERSION_CODE:-10}"
@@ -93,7 +94,7 @@ echo "== zipalign"
 if [ -n "$KS" ] && [ -f "$KS" ] && [ -n "$KSPASS" ]; then
   echo "== sign with $KS"
   "$BT/apksigner" sign --ks "$KS" --ks-key-alias "$KS_ALIAS" \
-    --ks-pass "pass:$KSPASS" --key-pass "pass:$KSPASS" \
+    --ks-pass "pass:$KSPASS" --key-pass "pass:$KSPASS_KEY" \
     --out "$OUT/rafiq-$VERSION_NAME.apk" "$BUILD/aligned.apk"
   echo "== verify"
   "$BT/apksigner" verify --print-certs "$OUT/rafiq-$VERSION_NAME.apk" | head -3
